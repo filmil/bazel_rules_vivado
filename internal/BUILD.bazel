@@ -101,10 +101,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "normalize",
+    srcs = ["normalize.bzl"],
+)
+
+bzl_library(
     name = "vivado_synthesis2",
     srcs = ["vivado_synthesis2.bzl"],
     deps = [
         ":defines",
+        ":normalize",
         ":providers",
     ],
 )
@@ -123,6 +129,7 @@ bzl_library(
     srcs = ["vivado_place_and_route2.bzl"],
     deps = [
         ":defines",
+        ":normalize",
         ":providers",
     ],
 )
