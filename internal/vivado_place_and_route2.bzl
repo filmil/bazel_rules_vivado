@@ -1,6 +1,11 @@
 """Vivado place and route2 rule."""
 
 load(
+    "//internal:normalize.bzl",
+    "NORMALIZE_ATTRS",
+    _normalized = "normalized",
+)
+load(
     "//internal:defines.bzl",
     "DOCKER_RUN_SCRIPT_ATTRS",
     "VIVADO_TOOLCHAIN_TYPE",
@@ -52,9 +57,11 @@ def _vivado_place_and_route2_impl(ctx):
 
     xdc_files = []
     xdc_files_paths = []
+    made = {}
     for target in ctx.attr.xdcs:
-        xdc_files_paths += [file.path for file in target.files.to_list()]
-        xdc_files += target.files.to_list()
+        files = _normalized(ctx, target.files.to_list(), made)
+        xdc_files_paths += [file.path for file in files]
+        xdc_files += files
     inputs += xdc_files
 
     args.add("--custom-filename", tcl_file.path)
@@ -166,7 +173,7 @@ def _vivado_place_and_route2_impl(ctx):
 vivado_place_and_route2 = rule(
     implementation = _vivado_place_and_route2_impl,
     toolchains = [VIVADO_TOOLCHAIN_TYPE],
-    attrs = DOCKER_RUN_SCRIPT_ATTRS | {
+    attrs = DOCKER_RUN_SCRIPT_ATTRS | NORMALIZE_ATTRS | {
         "synthesis": attr.label(
             doc = "The mandatory synth2 target to use",
             mandatory = True,
