@@ -8,6 +8,12 @@ load(
     _vivado_config = "vivado_config",
 )
 load(
+    "//internal:normalize.bzl",
+    "NORMALIZE_ATTRS",
+    _normalized = "normalized",
+    _normalized_tree_path = "normalized_tree_path",
+)
+load(
     "//internal:providers.bzl",
     "VivadoLibraryProvider",
     "VivadoSynthProvider",
@@ -41,6 +47,9 @@ def _vivado_synthesis2_impl(ctx):
     hdrs_files = []
     xdcs_files = []
 
+    # Comment-free copies of the sources, shared by all the lists below.
+    made = {}
+
     # Template file.
     template_file = ctx.attr._synth_batch_template.files.to_list()[0]
     inputs += [template_file]
@@ -55,7 +64,7 @@ def _vivado_synthesis2_impl(ctx):
             if lib_name not in seen_libraries:
                 seen_libraries[lib_name] = True
 
-                provider_dep_files = provider_dep.files
+                provider_dep_files = _normalized(ctx, provider_dep.files, made)
                 for file in provider_dep_files:
                     inputs += [file]
                     deps_files += [file]
@@ -65,31 +74,35 @@ def _vivado_synthesis2_impl(ctx):
         if lib_name not in seen_libraries:
             seen_libraries[lib_name] = True
 
-            for file in provider.files:
+            for file in _normalized(ctx, provider.files, made):
                 inputs += [file]
                 deps_files += [file]
                 args.add("--library-file", "{}={}".format(lib_name, file.path))
 
     # Process srcs
     for src_target in ctx.attr.srcs:
-        srcs_files += src_target.files.to_list()
+        srcs_files += _normalized(ctx, src_target.files.to_list(), made)
     inputs += srcs_files
     src_paths = [f.path for f in srcs_files]
 
     # Process hdrs
     for hdrs_target in ctx.attr.hdrs:
-        hdrs_files += hdrs_target.files.to_list()
+        hdrs_files += _normalized(ctx, hdrs_target.files.to_list(), made)
     inputs += hdrs_files
     hdrs_paths = [f.path for f in hdrs_files]
 
     # Process constraints files (.xdc)
     for xdcs_target in ctx.attr.xdcs:
-        xdcs_files += xdcs_target.files.to_list()
+        xdcs_files += _normalized(ctx, xdcs_target.files.to_list(), made)
     inputs += xdcs_files
     xdcs_paths = [f.path for f in xdcs_files]
 
-    # Prepare include dirs
+    # Prepare include dirs. The copies mirror the source tree, so each include
+    # directory is looked up in the copies first.
     include_dirs = ctx.attr.include_dirs  # list(string)
+    if ctx.attr.normalize_sources:
+        tree = _normalized_tree_path(ctx)
+        include_dirs = ["{}/{}".format(tree, d) for d in include_dirs] + include_dirs
 
     # Handle output files
     dcp_file = ctx.actions.declare_file("{}.dcp".format(name))
@@ -223,7 +236,7 @@ def _vivado_synthesis2_impl(ctx):
 vivado_synthesis2 = rule(
     implementation = _vivado_synthesis2_impl,
     toolchains = [VIVADO_TOOLCHAIN_TYPE],
-    attrs = DOCKER_RUN_SCRIPT_ATTRS | {
+    attrs = DOCKER_RUN_SCRIPT_ATTRS | NORMALIZE_ATTRS | {
         "srcs": attr.label_list(
             allow_files = True,
             doc = "The sources for the `work` library",
