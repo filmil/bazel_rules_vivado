@@ -103,7 +103,9 @@ def _vivado_synthesis2_impl(ctx):
     include_dirs = ctx.attr.include_dirs  # list(string)
     if ctx.attr.normalize_sources:
         tree = _normalized_tree_path(ctx)
-        include_dirs = [tree] + ["{}/{}".format(tree, d) for d in include_dirs] + include_dirs
+        # An absolute directory, such as one under a mount, is not mirrored.
+        mirrored = ["{}/{}".format(tree, d) for d in include_dirs if not d.startswith("/")]
+        include_dirs = mirrored + [tree] + include_dirs
 
     # Handle output files
     dcp_file = ctx.actions.declare_file("{}.dcp".format(name))

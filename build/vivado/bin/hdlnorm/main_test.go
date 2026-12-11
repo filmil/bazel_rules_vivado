@@ -231,3 +231,37 @@ func TestVerilogMacroString(t *testing.T) {
 	is(t, Verilog, src, src)
 	is(t, Verilog, "`define S(x) `\"a  b`\" // note\n", "`define S(x) `\"a  b`\"\n")
 }
+
+func TestXDCExpansion(t *testing.T) {
+	for _, src := range []string{
+		"cmd {*}{a; #b}\n",
+		"cmd {*}\"a; #b\"\n",
+	} {
+		is(t, XDC, src, src)
+	}
+}
+
+func TestXDCInsideBrackets(t *testing.T) {
+	// A comment where a command starts inside brackets goes, with any
+	// quote or bracket in it.
+	is(t, XDC, "set x [\n # note: \"a\n get_ports clk\n]\nputs y\n", "set x [\n \n get_ports clk\n]\nputs y\n")
+	is(t, XDC, "set x [get_ports clk; # port ]\n]\nputs y\n", "set x [get_ports clk; \n]\nputs y\n")
+	// A continued line inside brackets still lets a quote open a word.
+	src := "set x [get_ports \\\n\"bus[0]\"]\nputs y\n"
+	is(t, XDC, src, src)
+}
+
+func TestVerilogMultiLineString(t *testing.T) {
+	src := "initial $display(\"a\\\nb  c\");\n"
+	is(t, Verilog, src, src)
+}
+
+func TestVHDLTickAfterKeptComments(t *testing.T) {
+	for _, src := range []string{
+		"report \"--\"; y <= std_logic\n'('-');\n",
+		"y <= std_logic -- synthesis foo\n'('-');\n",
+		"y <= std_logic /* synthesis foo */ '('-');\n",
+	} {
+		is(t, VHDL, src, src)
+	}
+}
