@@ -15,7 +15,8 @@
 //   - .xdc .tcl: Vivado constraints and Tcl. A `#` comment where a
 //     command starts is removed, as Tcl reads it: a backslash at its end
 //     continues it. Whitespace between words becomes one space; text
-//     inside braces or quotes is kept exactly, newlines included.
+//     inside braces, quotes or brackets is kept exactly, newlines
+//     included, except for comments inside brackets.
 //
 // CRLF line ends become LF first.
 //
@@ -260,12 +261,13 @@ func init() {
 // afterName tells whether a tick written next, after the text written so
 // far, follows a name or a closing bracket, perhaps after whitespace, which
 // makes it an attribute or qualification tick. A reserved word is not a
-// name. Only the last few lines of the written text are read, with their
-// kept comments removed, so a word inside a comment does not count.
+// name. Only the last four lines of the written text that hold more than
+// whitespace are read, with their kept comments removed, so a word inside
+// a comment does not count.
 func afterName(written string) bool {
 	start := len(written)
 	for lines := 0; start > 0 && lines < 4; start-- {
-		if written[start-1] == '\n' {
+		if written[start-1] == '\n' && strings.TrimSpace(lineAt(written, start)) != "" {
 			lines++
 		}
 	}
@@ -289,6 +291,14 @@ func afterName(written string) bool {
 		w--
 	}
 	return !vhdlReserved[strings.ToLower(tail[w:k])]
+}
+
+// lineAt returns the line of text that starts at i.
+func lineAt(text string, i int) string {
+	if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
+		return text[i : i+j]
+	}
+	return text[i:]
 }
 
 // withoutVHDLComments returns VHDL text, whole lines of it, with its
@@ -317,7 +327,8 @@ func withoutVHDLComments(text string) string {
 			}
 			out.WriteString(text[i:j])
 			i = j
-		case c == '\'' && i+2 < n && text[i+2] == '\'':
+		case c == '\'' && i+2 < n && text[i+2] == '\'' && !tickAfterName(out.String()):
+			// A character literal; a tick after a name is not one.
 			out.WriteString(text[i : i+3])
 			i += 3
 		case strings.HasPrefix(text[i:], "--"):
@@ -385,6 +396,31 @@ func scanMacroString(text string, i int) int {
 	return j
 }
 
+// tickAfterName tells whether a tick after text follows a name or a
+// closing bracket on the same line, which makes it an attribute or
+// qualification tick.
+func tickAfterName(text string) bool {
+	k := len(text)
+	for k > 0 && (text[k-1] == ' ' || text[k-1] == '\t') {
+		k--
+	}
+	if k == 0 {
+		return false
+	}
+	p := text[k-1]
+	if p == ')' || p == ']' || p == '\\' {
+		return true
+	}
+	if !isWordByte(p) {
+		return false
+	}
+	w := k
+	for w > 0 && isWordByte(text[w-1]) {
+		w--
+	}
+	return !vhdlReserved[strings.ToLower(text[w:k])]
+}
+
 func isWordByte(c byte) bool {
 	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
@@ -427,7 +463,9 @@ func cleanLines(text string, verilog bool) string {
 // starts begins a comment, which runs to the end of the line, or further
 // when the line ends with a backslash. A backslash escapes the character
 // after it. A quote or a brace opens a word only at the word's start, as
-// in Tcl. Text inside braces, quotes or brackets is copied exactly.
+// in Tcl. Text inside braces or quotes, and braced variable names, are
+// copied exactly. Inside brackets the text is copied too, except for
+// comments where a command starts.
 func normalizeXDC(text string) string {
 	var out, cmd strings.Builder
 	n := len(text)
@@ -493,6 +531,19 @@ func normalizeXDC(text string) string {
 				}
 				i++
 			}
+		case c == '$' && i+1 < n && text[i+1] == '{' && closer != '}':
+			// A braced variable name runs to the next closing brace, and
+			// is copied exactly.
+			j := strings.IndexByte(text[i+2:], '}')
+			if j < 0 {
+				j = n - i - 2
+			} else {
+				j++
+			}
+			put([]byte(text[i : i+2+j])...)
+			wordStart = false
+			inner = false
+			i += 2 + j
 		case closer == 0 && (c == '\n' || c == ';'):
 			end()
 			i++
