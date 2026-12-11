@@ -260,38 +260,85 @@ func init() {
 // afterName tells whether a tick written next, after the text written so
 // far, follows a name or a closing bracket, perhaps after whitespace, which
 // makes it an attribute or qualification tick. A reserved word is not a
-// name. The written text has no ordinary comments, so a word inside one
-// does not count. A kept comment on an earlier line ends the search, and
-// the tick then starts a character literal.
+// name. Only the last few lines of the written text are read, with their
+// kept comments removed, so a word inside a comment does not count.
 func afterName(written string) bool {
-	k := len(written)
-	for k > 0 && isSpace(written[k-1]) {
-		if written[k-1] == '\n' {
-			line := written[:k-1]
-			if m := strings.LastIndexByte(line, '\n'); m >= 0 {
-				line = line[m+1:]
-			}
-			if strings.Contains(line, "--") || strings.Contains(line, "*/") {
-				return false
-			}
+	start := len(written)
+	for lines := 0; start > 0 && lines < 4; start-- {
+		if written[start-1] == '\n' {
+			lines++
 		}
+	}
+	tail := withoutVHDLComments(written[start:])
+	k := len(tail)
+	for k > 0 && isSpace(tail[k-1]) {
 		k--
 	}
 	if k == 0 {
 		return false
 	}
-	switch p := written[k-1]; {
+	switch p := tail[k-1]; {
 	case p == ')' || p == ']' || p == '\\':
 		// A closing bracket, or the end of an extended identifier.
 		return true
 	case !isWordByte(p):
 		return false
 	}
-	start := k
-	for start > 0 && isWordByte(written[start-1]) {
-		start--
+	w := k
+	for w > 0 && isWordByte(tail[w-1]) {
+		w--
 	}
-	return !vhdlReserved[strings.ToLower(written[start:k])]
+	return !vhdlReserved[strings.ToLower(tail[w:k])]
+}
+
+// withoutVHDLComments returns VHDL text, whole lines of it, with its
+// comments replaced by a space. Strings, character literals and extended
+// identifiers are kept. Kept multi-line comments have no newlines in the
+// written text, so each line can be read on its own.
+func withoutVHDLComments(text string) string {
+	var out strings.Builder
+	n := len(text)
+	for i := 0; i < n; {
+		c := text[i]
+		switch {
+		case c == '"' || c == '\\':
+			// A string, or an extended identifier: to the matching close.
+			j := i + 1
+			for j < n && text[j] != '\n' {
+				if text[j] == c {
+					if j+1 < n && text[j+1] == c {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			out.WriteString(text[i:j])
+			i = j
+		case c == '\'' && i+2 < n && text[i+2] == '\'':
+			out.WriteString(text[i : i+3])
+			i += 3
+		case strings.HasPrefix(text[i:], "--"):
+			for i < n && text[i] != '\n' {
+				i++
+			}
+			out.WriteByte(' ')
+		case strings.HasPrefix(text[i:], "/*"):
+			j := strings.Index(text[i+2:], "*/")
+			if j < 0 {
+				i = n
+			} else {
+				i += j + 4
+			}
+			out.WriteByte(' ')
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String()
 }
 
 // verilogDirectives are the compiler directives of Verilog and
@@ -389,6 +436,9 @@ func normalizeXDC(text string) string {
 	var stack []byte
 	sep := false      // a space is due before the next character
 	wordStart := true // the next character starts a word
+	// inner tells whether the next character starts a command inside
+	// the innermost brackets.
+	inner := false
 	put := func(b ...byte) {
 		if sep {
 			cmd.WriteByte(' ')
@@ -421,7 +471,13 @@ func normalizeXDC(text string) string {
 			}
 			sep = cmd.Len() > 0
 			wordStart = true
+		case c == '\\' && i+1 < n && text[i+1] == '\n' && closer == ']':
+			// A continued line inside brackets separates words.
+			put(c, '\n')
+			wordStart = true
+			i += 2
 		case c == '\\':
+			inner = false
 			if i+1 < n {
 				put(c, text[i+1])
 			} else {
@@ -429,7 +485,7 @@ func normalizeXDC(text string) string {
 			}
 			wordStart = false
 			i += 2
-		case closer == 0 && c == '#' && cmd.Len() == 0:
+		case (closer == 0 && c == '#' && cmd.Len() == 0) || (closer == ']' && c == '#' && inner):
 			// A comment: skip to the end of the line that is not continued.
 			for i < n && text[i] != '\n' {
 				if text[i] == '\\' {
@@ -447,24 +503,31 @@ func normalizeXDC(text string) string {
 			i++
 		case closer == '}':
 			// Inside braces only braces count.
+			expand := false
 			if c == '{' {
 				stack = append(stack, '}')
 			} else if c == '}' {
 				stack = stack[:len(stack)-1]
+				// {*} expands the word right after it, which then starts
+				// a word of its own.
+				expand = strings.HasSuffix(cmd.String(), "{*")
 			}
 			put(c)
-			wordStart = false
+			wordStart = expand
+			inner = false
 			i++
 		case c == closer:
 			// The end of a quoted word or of a bracketed command.
 			stack = stack[:len(stack)-1]
 			put(c)
 			wordStart = false
+			inner = false
 			i++
 		case c == '[':
 			stack = append(stack, ']')
 			put(c)
 			wordStart = true
+			inner = true
 			i++
 		case closer != '"' && wordStart && (c == '"' || c == '{'):
 			if c == '"' {
@@ -474,10 +537,18 @@ func normalizeXDC(text string) string {
 			}
 			put(c)
 			wordStart = false
+			inner = false
 			i++
 		default:
-			// Inside brackets, whitespace and semicolons separate words.
-			wordStart = closer == ']' && (c == ' ' || c == '\t' || c == '\n' || c == ';')
+			// Inside brackets, whitespace and semicolons separate words,
+			// and a newline or a semicolon starts a command.
+			space := c == ' ' || c == '\t' || c == '\n' || c == ';'
+			wordStart = closer == ']' && space
+			if c == '\n' || c == ';' {
+				inner = closer == ']'
+			} else if !space {
+				inner = false
+			}
 			put(c)
 			i++
 		}

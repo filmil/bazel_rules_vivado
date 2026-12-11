@@ -10,41 +10,67 @@ cache.
 # The extensions hdlnorm understands. Any other file is used as it is.
 _NORMALIZED_EXTENSIONS = ["v", "vh", "sv", "svh", "vhd", "vhdl", "xdc", "tcl"]
 
+_COMMON_DOC = """Give Vivado comment-free copies of the {what}.
+
+On by default. Each {each} first goes through a small tool that removes
+ordinary comments, empty lines and extra whitespace, and Vivado reads its
+output. An edit that changes only those leaves this action's inputs
+unchanged, and Bazel takes the result from the cache instead of running
+Vivado again.
+
+{kept}The copies are under this target's `<name>_normalized` directory, which
+mirrors the source tree.
+{others}
+Line numbers and file names change, so Vivado's messages{macros} give
+those of the copy. Set this to `False` to give Vivado the files as they
+are, for example to read Vivado's messages against the original lines.
+"""
+
+_HDLNORM = attr.label(
+    doc = "The tool that writes the comment-free copies.",
+    default = Label("//build/vivado/bin/hdlnorm"),
+    executable = True,
+    cfg = "exec",
+)
+
+# The attributes of vivado_synthesis2 for normalized sources.
 NORMALIZE_ATTRS = {
     "normalize_sources": attr.bool(
         default = True,
-        doc = """Give Vivado comment-free copies of the HDL and constraint files.
-
-On by default. Each Verilog, SystemVerilog, VHDL, XDC and Tcl file that
-this rule gives Vivado first goes through a small tool that removes
-ordinary comments, empty lines and extra whitespace, and Vivado reads its
-output. (`vivado_place_and_route2` gives Vivado only its `xdcs`.) An edit that changes only
-those leaves this action's inputs unchanged, and Bazel takes the result
-from the cache instead of running Vivado again.
-
-Comments that start with `synthesis`, `synopsys`, `pragma`,
+        doc = _COMMON_DOC.format(
+            what = "HDL and constraint files",
+            each = "Verilog, SystemVerilog, VHDL, XDC and Tcl file of `srcs`, `hdrs`,\n`deps` and `xdcs`",
+            kept = """Comments that start with `synthesis`, `synopsys`, `pragma`,
 `translate_off`, `translate_on`, `rtl_synthesis` or `yosys` are kept, as
 are strings, character literals and escaped or extended identifiers.
-The copies are under this target's `<name>_normalized` directory, which
-mirrors the source tree.
-Other files, such as include files with other extensions, memory images
+""",
+            others = """Other files, such as include files with other extensions, memory images
 and the files of `data`, are linked into that directory too, so that
 relative references from the copies still resolve. The directory is also
-an include directory, so that includes by a path from the workspace root
-resolve.
-
-Line numbers and file names change, so Vivado's messages, and the
-SystemVerilog macros `` `__FILE__ `` and `` `__LINE__ ``, give those of the
-copy. Set this to `False` to give Vivado the files as they are, for
-example to read Vivado's messages against the original lines.
+an include directory, after those of `include_dirs`, so that includes by
+a path from the workspace root resolve.
 """,
+            macros = ", and the SystemVerilog macros\n`` `__FILE__ `` and `` `__LINE__ ``,",
+        ),
     ),
-    "_hdlnorm": attr.label(
-        doc = "The tool that writes the comment-free copies.",
-        default = Label("//build/vivado/bin/hdlnorm"),
-        executable = True,
-        cfg = "exec",
+    "_hdlnorm": _HDLNORM,
+}
+
+# The attributes of vivado_place_and_route2 for normalized constraints.
+NORMALIZE_XDC_ATTRS = {
+    "normalize_sources": attr.bool(
+        default = True,
+        doc = _COMMON_DOC.format(
+            what = "constraint files",
+            each = "XDC and Tcl file of `xdcs`",
+            kept = "",
+            others = """Other files of `xdcs` are linked into that directory too, so that
+relative references from the copies still resolve.
+""",
+            macros = "",
+        ),
     ),
+    "_hdlnorm": _HDLNORM,
 }
 
 def normalized_dir(ctx):
@@ -96,7 +122,8 @@ def normalized(ctx, files, made, link_only = False):
     every file is returned as it is.
 
     Args:
-      ctx: the rule context. The rule must include NORMALIZE_ATTRS.
+      ctx: the rule context. The rule must include NORMALIZE_ATTRS or
+        NORMALIZE_XDC_ATTRS.
       files: a list of Files.
       made: a dict, shared by all the calls of one rule implementation, from
         a path in the mirrored tree to the source and the File made there,
@@ -116,7 +143,7 @@ def normalized(ctx, files, made, link_only = False):
         normalize = (not link_only and not src.is_directory and
                      src.extension.lower() in _NORMALIZED_EXTENSIONS)
         if tree in made:
-            seen_src, copy, _ = made[tree]
+            seen_src, copy, was_normalized = made[tree]
             if seen_src.path != src.path:
                 fail(("normalize_sources: {} and {} have the same path in " +
                       "the mirrored tree, {}; set normalize_sources = False " +
@@ -125,6 +152,10 @@ def normalized(ctx, files, made, link_only = False):
                     src.path,
                     tree,
                 ))
+            if normalize and not was_normalized:
+                fail(("normalize_sources: {} was linked before it was " +
+                      "normalized; normalize the sources before linking " +
+                      "data").format(src.path))
             out.append(copy if normalize else src)
             continue
         mirror_path = "%s/%s" % (normalized_dir(ctx), tree)

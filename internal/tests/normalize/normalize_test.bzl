@@ -42,3 +42,19 @@ def _off_test_impl(ctx):
     return analysistest.end(env)
 
 off_test = analysistest.make(_off_test_impl)
+
+def _pnr_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    norm = _actions(env, "HdlNorm")
+    asserts.equals(env, 1, len(norm), "expected a copy of pnr.xdc")
+    pnr = _actions(env, "VPNR2")
+    asserts.equals(env, 1, len(pnr), "expected one VPNR2 action")
+    if pnr:
+        inputs = _paths(pnr[0])
+        pkg = "internal/tests/normalize"
+        copy = pkg + "/pnr_on_normalized/" + pkg + "/pnr.xdc"
+        asserts.true(env, copy in inputs, "no copy of pnr.xdc in %s" % inputs)
+        asserts.false(env, pkg + "/pnr.xdc" in inputs, "source pnr.xdc is an input")
+    return analysistest.end(env)
+
+pnr_test = analysistest.make(_pnr_test_impl)

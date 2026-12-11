@@ -2,7 +2,7 @@
 
 load(
     "//internal:normalize.bzl",
-    "NORMALIZE_ATTRS",
+    "NORMALIZE_XDC_ATTRS",
     _mirrored_others = "mirrored_others",
     _normalized = "normalized",
 )
@@ -174,7 +174,7 @@ def _vivado_place_and_route2_impl(ctx):
 vivado_place_and_route2 = rule(
     implementation = _vivado_place_and_route2_impl,
     toolchains = [VIVADO_TOOLCHAIN_TYPE],
-    attrs = DOCKER_RUN_SCRIPT_ATTRS | NORMALIZE_ATTRS | {
+    attrs = DOCKER_RUN_SCRIPT_ATTRS | NORMALIZE_XDC_ATTRS | {
         "synthesis": attr.label(
             doc = "The mandatory synth2 target to use",
             mandatory = True,
