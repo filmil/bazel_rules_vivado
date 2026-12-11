@@ -265,3 +265,26 @@ func TestVHDLTickAfterKeptComments(t *testing.T) {
 		is(t, VHDL, src, src)
 	}
 }
+
+func TestRound4(t *testing.T) {
+	// Blank and comment lines between a type mark and its tick.
+	is(t, VHDL, "y <= std_logic\n-- 1\n-- 2\n-- 3\n-- 4\n\n'('-');\n", "y <= std_logic\n'('-');\n")
+	// A qualification before a kept pragma, then a character literal.
+	is(t, VHDL, "y <= std_logic'('-') & -- synthesis foo\n'\"'; -- c\n", "y <= std_logic'('-') & -- synthesis foo\n'\"';\n")
+	// Multi-line block comments in VHDL.
+	is(t, VHDL, "a /* x\ny */ b;\n", "a b;\n")
+	src := "/* synthesis\n keep */ a;\n"
+	is(t, VHDL, src, src)
+	// Tcl braced variable names.
+	for _, src := range []string{
+		"puts ${a; #b}\n",
+		"puts ${a  b}\n",
+		"puts \"${a\"b}\"\n",
+	} {
+		is(t, XDC, src, src)
+	}
+	// An even number of backslashes does not continue a comment.
+	is(t, XDC, "# a \\\\\nputs b\n", "puts b\n")
+	// An empty line after a continued macro ends it, and is kept.
+	is(t, Verilog, "`define M a \\\n\nwire w;\n", "`define M a \\\n\nwire w;\n")
+}

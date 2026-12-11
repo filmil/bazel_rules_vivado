@@ -22,8 +22,11 @@ Vivado again.
 mirrors the source tree.
 {others}
 Line numbers and file names change, so Vivado's messages{macros} give
-those of the copy. Set this to `False` to give Vivado the files as they
-are, for example to read Vivado's messages against the original lines.
+those of the copy. A Tcl `source` command, in a constraint file or a
+hook, that names another constraint file by its path from the workspace
+root does not find it, because only the copy is an input. Set this to
+`False` to give Vivado the files as they are, for example in that case,
+or to read Vivado's messages against the original lines.
 """
 
 _HDLNORM = attr.label(
