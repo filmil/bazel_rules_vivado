@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func same(t *testing.T, lang Language, a, b string) {
 	t.Helper()
@@ -77,7 +81,7 @@ func TestXDC(t *testing.T) {
 
 func TestLanguageOf(t *testing.T) {
 	for name, want := range map[string]Language{
-		"a.v": Verilog, "a.SV": Verilog, "a.vhd": VHDL, "b.vhdl": VHDL, "c.xdc": XDC,
+		"a.v": Verilog, "a.SV": Verilog, "a.vhd": VHDL, "b.vhdl": VHDL, "c.xdc": XDC, "d.tcl": XDC,
 	} {
 		if got, ok := LanguageOf(name); !ok || got != want {
 			t.Errorf("LanguageOf(%q) = %v, %v", name, got, ok)
@@ -85,5 +89,112 @@ func TestLanguageOf(t *testing.T) {
 	}
 	if _, ok := LanguageOf("x.mem"); ok {
 		t.Errorf("LanguageOf(x.mem) should be unknown")
+	}
+}
+
+func TestVerilogCRLF(t *testing.T) {
+	// A macro continued over CRLF line ends stays continued.
+	is(t, Verilog, "`define X a \\\r\n  b\r\nwire w;\r\n", "`define X a \\\nb\nwire w;\n")
+	// A backslash in a string before CRLF does not end the string early.
+	same(t, Verilog, "initial $display(\"a\\\\\");\n", "initial $display(\"a\\\\\"); // c\r\n")
+	same(t, Verilog, "a;\nb;\n", "a;\r\n\r\nb;\r\n")
+}
+
+func TestVerilogEscapedIdentifierAtLineEnd(t *testing.T) {
+	// An escaped identifier that ends with a backslash, at the end of a
+	// line, normalizes the same with or without a comment after it.
+	same(t, Verilog, "wire \\a\\\nwire b;\n", "wire \\a\\ // c\nwire b;\n")
+	same(t, Verilog, "wire \\a\\\nwire b;\n", "wire \\a\\\n\n// c\nwire b;\n")
+}
+
+func TestVerilogBlockComments(t *testing.T) {
+	// Outside a directive, a block comment over several lines is a space.
+	same(t, Verilog, "a /* note */ b;\n", "a /* long\nnote */ b;\n")
+	// Inside a continued macro, it is a space too.
+	is(t, Verilog, "`define M a /* c1 \\\n c2 */ b\nwire w;\n", "`define M a b\nwire w;\n")
+	// A newline in it ends a directive, as it did in the source.
+	is(t, Verilog, "`define M 1 /* c\n*/ wire w;\n", "`define M 1\nwire w;\n")
+}
+
+func TestVHDLExtendedIdentifierAtLineEnd(t *testing.T) {
+	same(t, VHDL, "signal \\a--b\\\n: bit;\n", "signal \\a--b\\  -- c\n\n: bit;\n")
+	is(t, VHDL, "signal \\a\\ -- c\n\n: bit;\n", "signal \\a\\\n: bit;\n")
+}
+
+func TestVHDLCharacterLiteralAfterKeyword(t *testing.T) {
+	for _, src := range []string{
+		"when'-'=>\n",
+		"return'\"';\n",
+		"x <= a and'1';\n",
+	} {
+		is(t, VHDL, src, src)
+	}
+	is(t, VHDL, "when'-'=> -- c\n", "when'-'=>\n")
+}
+
+func TestVHDLQualificationTick(t *testing.T) {
+	// A tick after a name, or after an extended identifier, qualifies; the
+	// parenthesis after it is not a character literal.
+	for _, src := range []string{
+		"y <= std_logic '('-');\n",
+		"y <= \\my_type\\'('-');\n",
+	} {
+		is(t, VHDL, src, src)
+	}
+}
+
+func TestXDCQuotingAndBraces(t *testing.T) {
+	for _, src := range []string{
+		"set_property X {a;#b} [current_design]\n",
+		"set_property X \"a; #b\" [current_design]\n",
+		"set_property X a\\;\n",
+		"proc p {} {\n  # kept\n\n  puts x\n}\n",
+	} {
+		is(t, XDC, src, src)
+	}
+	// A comment continued by a backslash goes as a whole.
+	is(t, XDC, "# a \\\nset_property A B [x]\nset_property C D [y]\n", "set_property C D [y]\n")
+	// A command continued over lines is one line.
+	same(t, XDC, "create_clock -period 10 [get_ports clk]\n", "create_clock -period 10 \\\n    [get_ports clk] ;# c\n")
+	same(t, XDC, "a\nb\n", "a; b;\r\n")
+}
+
+func TestPlaceholderLeavesFileAlone(t *testing.T) {
+	src := "a /* x */ b\x00\n"
+	is(t, Verilog, src, src)
+}
+
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, c := range []struct{ name, in, want string }{
+		{"a.v", "a; // c\n", "a;\n"},
+		{"a.tcl", "# c\nputs x\n", "puts x\n"},
+		{"a.mem", "00 // kept\n", "00 // kept\n"},
+	} {
+		in := write(c.name, c.in)
+		out := filepath.Join(dir, "out-"+c.name)
+		if err := run([]string{in, out}); err != nil {
+			t.Fatalf("run(%s): %v", c.name, err)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.want {
+			t.Errorf("run(%s) wrote %q, want %q", c.name, got, c.want)
+		}
+	}
+	if err := run([]string{"only-one"}); err == nil {
+		t.Errorf("run with one argument should fail")
+	}
+	if err := run([]string{filepath.Join(dir, "missing.v"), filepath.Join(dir, "o.v")}); err == nil {
+		t.Errorf("run on a missing file should fail")
 	}
 }

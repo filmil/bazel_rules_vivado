@@ -3,6 +3,7 @@
 load(
     "//internal:normalize.bzl",
     "NORMALIZE_ATTRS",
+    _mirrored_others = "mirrored_others",
     _normalized = "normalized",
 )
 load(
@@ -124,7 +125,7 @@ def _vivado_place_and_route2_impl(ctx):
     )
 
     outputs = [output_dcp_file, drc_report_file, timing_summary_file, utilization_file, bit_file, probes_file]
-    inputs = [tcl_file, input_dcp_file] + xdc_files
+    inputs = [tcl_file, input_dcp_file] + xdc_files + _mirrored_others(made)
     logfile = ctx.actions.declare_file("{}.log".format(ctx.attr.name))
     script_file = ctx.actions.declare_file("{}.script".format(ctx.attr.name))
     ctx.actions.write(script_file, content = script)

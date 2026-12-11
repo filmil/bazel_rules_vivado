@@ -10,6 +10,7 @@ load(
 load(
     "//internal:normalize.bzl",
     "NORMALIZE_ATTRS",
+    _mirrored_others = "mirrored_others",
     _normalized = "normalized",
     _normalized_tree_path = "normalized_tree_path",
 )
@@ -103,6 +104,9 @@ def _vivado_synthesis2_impl(ctx):
     if ctx.attr.normalize_sources:
         tree = _normalized_tree_path(ctx)
         include_dirs = ["{}/{}".format(tree, d) for d in include_dirs] + include_dirs
+
+    # Links to the files that were not normalized, next to the copies.
+    inputs += _mirrored_others(made)
 
     # Handle output files
     dcp_file = ctx.actions.declare_file("{}.dcp".format(name))
