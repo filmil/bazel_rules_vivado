@@ -103,10 +103,7 @@ def _vivado_synthesis2_impl(ctx):
     include_dirs = ctx.attr.include_dirs  # list(string)
     if ctx.attr.normalize_sources:
         tree = _normalized_tree_path(ctx)
-        include_dirs = ["{}/{}".format(tree, d) for d in include_dirs] + include_dirs
-
-    # Links to the files that were not normalized, next to the copies.
-    inputs += _mirrored_others(made)
+        include_dirs = [tree] + ["{}/{}".format(tree, d) for d in include_dirs] + include_dirs
 
     # Handle output files
     dcp_file = ctx.actions.declare_file("{}.dcp".format(name))
@@ -135,6 +132,10 @@ def _vivado_synthesis2_impl(ctx):
         for file in target.files.to_list():
             data_files += [file]
     inputs += data_files
+    _normalized(ctx, data_files, made, link_only = True)
+
+    # Links to the files that were not normalized, next to the copies.
+    inputs += _mirrored_others(made)
 
     # Prepare args
     args.add("--custom-filename", tcl_file.path)

@@ -198,3 +198,36 @@ func TestRun(t *testing.T) {
 		t.Errorf("run on a missing file should fail")
 	}
 }
+
+func TestXDCEscapedSpace(t *testing.T) {
+	// An escaped space is part of its word; the space after it separates.
+	is(t, XDC, "puts a\\ \nputs b\n", "puts a\\ \nputs b\n")
+	is(t, XDC, "puts a\\   b\n", "puts a\\  b\n")
+}
+
+func TestXDCBracketsInQuotes(t *testing.T) {
+	src := "puts \"a=[join $x \";\"]  b\"\n"
+	is(t, XDC, src, src)
+	// A quote or a brace inside a word is a plain character.
+	is(t, XDC, "puts a\"b ;# c\nputs x{y  z\n", "puts a\"b\nputs x{y z\n")
+	same(t, XDC, "set_property A [get_ports {a b}]\n", "set_property  A  [get_ports {a b}] ;# n\n")
+}
+
+func TestVHDLTickAfterComment(t *testing.T) {
+	// The word before a tick inside a comment does not make it an attribute.
+	is(t, VHDL, "x <= -- quote\n '\"'; -- note\n", "x <=\n'\"';\n")
+	// A block comment before a qualification tick does not hide the name.
+	is(t, VHDL, "y <= std_logic /* t */ '('-');\n", "y <= std_logic '('-');\n")
+}
+
+func TestVerilogDirectiveMidLine(t *testing.T) {
+	is(t, Verilog, "wire a; `define M 1 /* c\n*/ wire b;\n", "wire a; `define M 1\nwire b;\n")
+	// A macro use is not a directive.
+	same(t, Verilog, "x = `M /* c */ + 1;\n", "x = `M /* long\nc */ + 1;\n")
+}
+
+func TestVerilogMacroString(t *testing.T) {
+	src := "`define S(x) `\"a `\\`\" b  c`\"\n"
+	is(t, Verilog, src, src)
+	is(t, Verilog, "`define S(x) `\"a  b`\" // note\n", "`define S(x) `\"a  b`\"\n")
+}

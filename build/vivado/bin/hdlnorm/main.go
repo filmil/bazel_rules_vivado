@@ -104,14 +104,8 @@ func lexHDL(text string, lang Language) string {
 			out.WriteByte(' ')
 		}
 	}
-	// lineStart tells whether only spaces were written since the last
-	// newline. directive tells whether the current line is a Verilog
-	// compiler directive, or a continued line of one.
-	lineStart := func() bool {
-		s := out.String()
-		k := strings.LastIndexByte(s, '\n')
-		return strings.TrimLeft(s[k+1:], " ") == ""
-	}
+	// directive tells whether the current line holds a Verilog compiler
+	// directive, or is a continued line of one.
 	directive := false
 	n := len(text)
 	for i := 0; i < n; {
@@ -123,7 +117,13 @@ func lexHDL(text string, lang Language) string {
 			directive = directive && strings.HasSuffix(s, "\\")
 			out.WriteByte('\n')
 			i++
-		case lang == Verilog && c == '`' && lineStart():
+		case lang == Verilog && strings.HasPrefix(rest, "`\""):
+			// A SystemVerilog macro string, `"...`", in which `\`" is a
+			// quote.
+			j := scanMacroString(text, i)
+			out.WriteString(verbatim(text[i:j]))
+			i = j
+		case lang == Verilog && c == '`' && isDirective(rest[1:]):
 			directive = true
 			out.WriteByte(c)
 			i++
@@ -162,7 +162,7 @@ func lexHDL(text string, lang Language) string {
 			}
 			out.WriteString(text[i:j])
 			i = j
-		case lang == VHDL && c == '\'' && i+2 < n && text[i+2] == '\'' && !afterName(text, i):
+		case lang == VHDL && c == '\'' && i+2 < n && text[i+2] == '\'' && !afterName(out.String()):
 			// A character literal, such as '1' or '-'.
 			out.WriteString(text[i : i+3])
 			i += 3
@@ -257,18 +257,30 @@ func init() {
 	}
 }
 
-// afterName tells whether the tick at i follows a name or a closing
-// bracket, perhaps after whitespace, which makes it an attribute or
-// qualification tick. A reserved word is not a name.
-func afterName(text string, i int) bool {
-	k := i
-	for k > 0 && isSpace(text[k-1]) {
+// afterName tells whether a tick written next, after the text written so
+// far, follows a name or a closing bracket, perhaps after whitespace, which
+// makes it an attribute or qualification tick. A reserved word is not a
+// name. The written text has no ordinary comments, so a word inside one
+// does not count. A kept comment on an earlier line ends the search, and
+// the tick then starts a character literal.
+func afterName(written string) bool {
+	k := len(written)
+	for k > 0 && isSpace(written[k-1]) {
+		if written[k-1] == '\n' {
+			line := written[:k-1]
+			if m := strings.LastIndexByte(line, '\n'); m >= 0 {
+				line = line[m+1:]
+			}
+			if strings.Contains(line, "--") || strings.Contains(line, "*/") {
+				return false
+			}
+		}
 		k--
 	}
 	if k == 0 {
 		return false
 	}
-	switch p := text[k-1]; {
+	switch p := written[k-1]; {
 	case p == ')' || p == ']' || p == '\\':
 		// A closing bracket, or the end of an extended identifier.
 		return true
@@ -276,10 +288,54 @@ func afterName(text string, i int) bool {
 		return false
 	}
 	start := k
-	for start > 0 && isWordByte(text[start-1]) {
+	for start > 0 && isWordByte(written[start-1]) {
 		start--
 	}
-	return !vhdlReserved[strings.ToLower(text[start:k])]
+	return !vhdlReserved[strings.ToLower(written[start:k])]
+}
+
+// verilogDirectives are the compiler directives of Verilog and
+// SystemVerilog. A newline ends each of them, unless a backslash continues
+// it.
+var verilogDirectives = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`begin_keywords celldefine
+		default_nettype define else elsif end_keywords endcelldefine endif
+		ifdef ifndef include line nounconnected_drive pragma resetall
+		timescale unconnected_drive undef undefineall`) {
+		verilogDirectives[w] = true
+	}
+}
+
+// isDirective tells whether text, just after a backtick, names a compiler
+// directive.
+func isDirective(text string) bool {
+	k := 0
+	for k < len(text) && isWordByte(text[k]) {
+		k++
+	}
+	return verilogDirectives[text[:k]]
+}
+
+// scanMacroString returns the index just past the macro string at i, which
+// starts with `" and ends with the next `" that is not part of `\`".
+func scanMacroString(text string, i int) int {
+	n := len(text)
+	j := i + 2
+	for j < n {
+		switch {
+		case strings.HasPrefix(text[j:], "`\\`\""):
+			j += 4
+		case strings.HasPrefix(text[j:], "`\""):
+			return j + 2
+		case text[j] == '\n' && text[j-1] != '\\':
+			return j
+		default:
+			j++
+		}
+	}
+	return j
 }
 
 func isWordByte(c byte) bool {
@@ -317,51 +373,63 @@ func cleanLines(text string, verilog bool) string {
 }
 
 // normalizeXDC removes Tcl comments, empty commands, the semicolons that
-// end commands, and the whitespace around commands.
+// end commands, and the whitespace around and between words.
 //
 // It reads the text as Tcl does. A command ends at a newline or a
-// semicolon outside braces and quotes. A `#` where a command starts begins
-// a comment, which runs to the end of the line, or further when the line
-// ends with a backslash. A backslash escapes the character after it. Text
-// inside braces or quotes is copied exactly.
+// semicolon outside braces, quotes and brackets. A `#` where a command
+// starts begins a comment, which runs to the end of the line, or further
+// when the line ends with a backslash. A backslash escapes the character
+// after it. A quote or a brace opens a word only at the word's start, as
+// in Tcl. Text inside braces, quotes or brackets is copied exactly.
 func normalizeXDC(text string) string {
 	var out, cmd strings.Builder
 	n := len(text)
-	depth := 0     // nesting of braces
-	quote := false // inside a quoted word, outside braces
-	// end finishes the current command.
+	// stack holds what closes each open brace, quote or bracket, innermost
+	// last.
+	var stack []byte
+	sep := false      // a space is due before the next character
+	wordStart := true // the next character starts a word
+	put := func(b ...byte) {
+		if sep {
+			cmd.WriteByte(' ')
+			sep = false
+		}
+		cmd.Write(b)
+	}
 	end := func() {
-		c := strings.TrimSpace(cmd.String())
-		if c != "" {
-			out.WriteString(c)
+		if cmd.Len() > 0 {
+			out.WriteString(cmd.String())
 			out.WriteByte('\n')
 		}
 		cmd.Reset()
+		sep = false
+		wordStart = true
 	}
 	for i := 0; i < n; {
 		c := text[i]
-		top := depth == 0 && !quote
+		closer := byte(0)
+		if len(stack) > 0 {
+			closer = stack[len(stack)-1]
+		}
 		switch {
-		case c == '\\':
-			if i+1 < n && text[i+1] == '\n' && top {
-				// A continued line: Tcl reads the backslash, the newline
-				// and the next line's indentation as one space.
-				j := i + 2
-				for j < n && (text[j] == ' ' || text[j] == '\t') {
-					j++
-				}
-				if !strings.HasSuffix(cmd.String(), " ") {
-					cmd.WriteByte(' ')
-				}
-				i = j
-				continue
-			}
-			cmd.WriteByte(c)
-			if i+1 < n {
-				cmd.WriteByte(text[i+1])
-			}
+		case c == '\\' && i+1 < n && text[i+1] == '\n' && closer == 0:
+			// A continued line: Tcl reads the backslash, the newline and
+			// the next line's indentation as one separator.
 			i += 2
-		case top && c == '#' && strings.TrimSpace(cmd.String()) == "":
+			for i < n && (text[i] == ' ' || text[i] == '\t') {
+				i++
+			}
+			sep = cmd.Len() > 0
+			wordStart = true
+		case c == '\\':
+			if i+1 < n {
+				put(c, text[i+1])
+			} else {
+				put(c)
+			}
+			wordStart = false
+			i += 2
+		case closer == 0 && c == '#' && cmd.Len() == 0:
 			// A comment: skip to the end of the line that is not continued.
 			for i < n && text[i] != '\n' {
 				if text[i] == '\\' {
@@ -369,29 +437,48 @@ func normalizeXDC(text string) string {
 				}
 				i++
 			}
-		case top && (c == ' ' || c == '\t'):
-			// Tcl splits words on any run of whitespace, so one space does.
-			if !strings.HasSuffix(cmd.String(), " ") {
-				cmd.WriteByte(' ')
-			}
-			i++
-		case top && (c == '\n' || c == ';'):
+		case closer == 0 && (c == '\n' || c == ';'):
 			end()
 			i++
-		case c == '{' && !quote:
-			depth++
-			cmd.WriteByte(c)
+		case closer == 0 && (c == ' ' || c == '\t'):
+			// Tcl splits words on any run of whitespace, so one space does.
+			sep = cmd.Len() > 0
+			wordStart = true
 			i++
-		case c == '}' && !quote && depth > 0:
-			depth--
-			cmd.WriteByte(c)
+		case closer == '}':
+			// Inside braces only braces count.
+			if c == '{' {
+				stack = append(stack, '}')
+			} else if c == '}' {
+				stack = stack[:len(stack)-1]
+			}
+			put(c)
+			wordStart = false
 			i++
-		case c == '"' && depth == 0:
-			quote = !quote
-			cmd.WriteByte(c)
+		case c == closer:
+			// The end of a quoted word or of a bracketed command.
+			stack = stack[:len(stack)-1]
+			put(c)
+			wordStart = false
+			i++
+		case c == '[':
+			stack = append(stack, ']')
+			put(c)
+			wordStart = true
+			i++
+		case closer != '"' && wordStart && (c == '"' || c == '{'):
+			if c == '"' {
+				stack = append(stack, '"')
+			} else {
+				stack = append(stack, '}')
+			}
+			put(c)
+			wordStart = false
 			i++
 		default:
-			cmd.WriteByte(c)
+			// Inside brackets, whitespace and semicolons separate words.
+			wordStart = closer == ']' && (c == ' ' || c == '\t' || c == '\n' || c == ';')
+			put(c)
 			i++
 		}
 	}
