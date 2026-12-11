@@ -15,9 +15,10 @@ NORMALIZE_ATTRS = {
         default = True,
         doc = """Give Vivado comment-free copies of the HDL and constraint files.
 
-On by default. Each Verilog, SystemVerilog, VHDL and XDC file first goes
-through a small tool that removes ordinary comments, empty lines and
-extra whitespace, and Vivado reads its output. An edit that changes only
+On by default. Each Verilog, SystemVerilog, VHDL, XDC and Tcl file that
+this rule gives Vivado first goes through a small tool that removes
+ordinary comments, empty lines and extra whitespace, and Vivado reads its
+output. (`vivado_place_and_route2` gives Vivado only its `xdcs`.) An edit that changes only
 those leaves this action's inputs unchanged, and Bazel takes the result
 from the cache instead of running Vivado again.
 
@@ -26,7 +27,11 @@ Comments that start with `synthesis`, `synopsys`, `pragma`,
 are strings, character literals and escaped or extended identifiers.
 Line numbers are not kept: Vivado's messages name the copy, under this
 target's `<name>_normalized` directory, which mirrors the source tree.
-Set this to `False` to give Vivado the files as they are.
+Other files, such as include files with other extensions and memory
+images, are linked into that directory too, so that relative references
+from the copies still resolve.
+Set this to `False` to give Vivado the files as they are, for example to
+read Vivado's messages against the original lines.
 """,
     ),
     "_hdlnorm": attr.label(
@@ -80,15 +85,18 @@ def _tree_path(src):
 def normalized(ctx, files, made):
     """Returns comment-free copies of the files that hdlnorm understands.
 
-    Files of other kinds, such as memory images, are returned as they are.
-    When the target's `normalize_sources` is False, every file is.
+    Files of other kinds, such as memory images, and directories are
+    returned as they are, and a link to each is also made in the mirrored
+    tree; see
+    `mirrored_others`. When the target's `normalize_sources` is False,
+    every file is returned as it is.
 
     Args:
       ctx: the rule context. The rule must include NORMALIZE_ATTRS.
       files: a list of Files.
       made: a dict, shared by all the calls of one rule implementation, from
-        a source's path to its copy, so that a file listed twice is copied
-        once.
+        a path in the mirrored tree to the source and the File made there,
+        so that a file listed twice is copied once.
 
     Returns:
       A list of Files, in the same order as `files`.
@@ -97,21 +105,52 @@ def normalized(ctx, files, made):
         return files
     out = []
     for src in files:
-        if src.extension.lower() not in _NORMALIZED_EXTENSIONS:
+        tree = _tree_path(src)
+        normalize = not src.is_directory and src.extension.lower() in _NORMALIZED_EXTENSIONS
+        if tree in made:
+            seen_src, copy, _ = made[tree]
+            if seen_src.path != src.path:
+                fail(("normalize_sources: {} and {} have the same path in " +
+                      "the mirrored tree, {}; set normalize_sources = False " +
+                      "or give one of them another name").format(
+                    seen_src.path,
+                    src.path,
+                    tree,
+                ))
+            out.append(copy if normalize else src)
+            continue
+        mirror_path = "%s/%s" % (normalized_dir(ctx), tree)
+        if src.is_directory:
+            copy = ctx.actions.declare_directory(mirror_path)
+        else:
+            copy = ctx.actions.declare_file(mirror_path)
+        if normalize:
+            ctx.actions.run(
+                executable = ctx.executable._hdlnorm,
+                arguments = [src.path, copy.path],
+                inputs = [src],
+                outputs = [copy],
+                mnemonic = "HdlNorm",
+                progress_message = "Removing the comments of %s" % src.short_path,
+            )
+            out.append(copy)
+        else:
+            ctx.actions.symlink(output = copy, target_file = src)
             out.append(src)
-            continue
-        if src.path in made:
-            out.append(made[src.path])
-            continue
-        copy = ctx.actions.declare_file("%s/%s" % (normalized_dir(ctx), _tree_path(src)))
-        ctx.actions.run(
-            executable = ctx.executable._hdlnorm,
-            arguments = [src.path, copy.path],
-            inputs = [src],
-            outputs = [copy],
-            mnemonic = "HdlNorm",
-            progress_message = "Removing the comments of %s" % src.short_path,
-        )
-        made[src.path] = copy
-        out.append(copy)
+        made[tree] = (src, copy, normalize)
     return out
+
+def mirrored_others(made):
+    """Lists the links to files that were not normalized.
+
+    These are inputs of the Vivado action as well, so that an include file
+    or a memory image that a normalized copy names by a relative path is
+    found next to it.
+
+    Args:
+      made: the dict that was passed to `normalized`.
+
+    Returns:
+      A list of Files.
+    """
+    return [copy for _, copy, normalize in made.values() if not normalize]

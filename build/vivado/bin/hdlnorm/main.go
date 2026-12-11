@@ -12,9 +12,12 @@
 //     comments are removed. Strings and escaped identifiers are kept.
 //   - .vhd .vhdl: VHDL. `--` and VHDL-2008 `/* */` comments are removed.
 //     Strings, character literals and extended identifiers are kept.
-//   - .xdc .tcl: Vivado constraints. A `#` comment at the start of a
-//     command, or after a semicolon, is removed. Arguments are kept as
-//     they are, spaces included.
+//   - .xdc .tcl: Vivado constraints and Tcl. A `#` comment where a
+//     command starts is removed, as Tcl reads it: a backslash at its end
+//     continues it. Whitespace between words becomes one space; text
+//     inside braces or quotes is kept exactly, newlines included.
+//
+// CRLF line ends become LF first.
 //
 // A comment whose text starts with synthesis, synopsys, pragma,
 // translate_off, translate_on, rtl_synthesis or yosys changes what
@@ -85,10 +88,11 @@ func Normalize(text string, lang Language) string {
 		// The placeholder would be ambiguous; leave the file as it is.
 		return text
 	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if lang == XDC {
 		return normalizeXDC(text)
 	}
-	return cleanLines(lexHDL(text, lang), true)
+	return cleanLines(lexHDL(text, lang), lang == Verilog)
 }
 
 // lexHDL removes comments and collapses whitespace in Verilog or VHDL.
@@ -100,11 +104,29 @@ func lexHDL(text string, lang Language) string {
 			out.WriteByte(' ')
 		}
 	}
+	// lineStart tells whether only spaces were written since the last
+	// newline. directive tells whether the current line is a Verilog
+	// compiler directive, or a continued line of one.
+	lineStart := func() bool {
+		s := out.String()
+		k := strings.LastIndexByte(s, '\n')
+		return strings.TrimLeft(s[k+1:], " ") == ""
+	}
+	directive := false
 	n := len(text)
 	for i := 0; i < n; {
 		c := text[i]
 		rest := text[i:]
 		switch {
+		case c == '\n':
+			s := out.String()
+			directive = directive && strings.HasSuffix(s, "\\")
+			out.WriteByte('\n')
+			i++
+		case lang == Verilog && c == '`' && lineStart():
+			directive = true
+			out.WriteByte(c)
+			i++
 		case c == '"':
 			j := scanString(text, i, lang)
 			out.WriteString(verbatim(text[i:j]))
@@ -114,12 +136,15 @@ func lexHDL(text string, lang Language) string {
 			out.WriteByte('\\')
 			i++
 		case lang == Verilog && c == '\\':
-			// An escaped identifier runs to the next whitespace.
+			// An escaped identifier runs to the next whitespace, which ends
+			// it. The space is always written, so that the identifier ends
+			// the same way whatever follows it.
 			j := i + 1
 			for j < n && !isSpace(text[j]) {
 				j++
 			}
 			out.WriteString(text[i:j])
+			out.WriteByte(' ')
 			i = j
 		case lang == VHDL && c == '\\':
 			// An extended identifier runs to the next unpaired backslash.
@@ -161,8 +186,10 @@ func lexHDL(text string, lang Language) string {
 			switch {
 			case pragma.MatchString(comment[2:]):
 				out.WriteString(verbatim(comment))
-			case strings.Contains(comment, "\n"):
+			case directive && endsLine(comment):
+				// The comment's newline ends the directive.
 				out.WriteByte('\n')
+				directive = false
 			default:
 				space()
 			}
@@ -199,15 +226,64 @@ func scanString(text string, i int, lang Language) int {
 	return j
 }
 
+// endsLine tells whether a block comment has a newline that is not
+// continued by a backslash.
+func endsLine(comment string) bool {
+	for k := 0; k < len(comment); k++ {
+		if comment[k] == '\n' && (k == 0 || comment[k-1] != '\\') {
+			return true
+		}
+	}
+	return false
+}
+
+// vhdlReserved holds the VHDL reserved words. A tick after one of them
+// starts a character literal, as in `when '1'`, not an attribute.
+var vhdlReserved = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`abs access after alias all and architecture
+		array assert assume attribute begin block body buffer bus case component
+		configuration constant context cover default disconnect downto else
+		elsif end entity exit fairness file for force function generate generic
+		group guarded if impure in inertial inout is label library linkage
+		literal loop map mod nand new next nor not null of on open or others out
+		package parameter port postponed private procedure process property
+		protected pure range record register reject release rem report restrict
+		return rol ror select sequence severity shared signal sla sll sra srl
+		strong subtype then to transport type unaffected units until use
+		variable view vmode vprop vunit wait when while with xnor xor`) {
+		vhdlReserved[w] = true
+	}
+}
+
 // afterName tells whether the tick at i follows a name or a closing
-// bracket, which makes it an attribute or qualification tick.
+// bracket, perhaps after whitespace, which makes it an attribute or
+// qualification tick. A reserved word is not a name.
 func afterName(text string, i int) bool {
-	if i == 0 {
+	k := i
+	for k > 0 && isSpace(text[k-1]) {
+		k--
+	}
+	if k == 0 {
 		return false
 	}
-	p := text[i-1]
-	return p == '_' || p == ')' || p == ']' ||
-		(p >= '0' && p <= '9') || (p >= 'a' && p <= 'z') || (p >= 'A' && p <= 'Z')
+	switch p := text[k-1]; {
+	case p == ')' || p == ']' || p == '\\':
+		// A closing bracket, or the end of an extended identifier.
+		return true
+	case !isWordByte(p):
+		return false
+	}
+	start := k
+	for start > 0 && isWordByte(text[start-1]) {
+		start--
+	}
+	return !vhdlReserved[strings.ToLower(text[start:k])]
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func isSpace(c byte) bool {
@@ -219,18 +295,18 @@ func verbatim(token string) string {
 	return strings.ReplaceAll(token, "\n", keepNewline)
 }
 
-// cleanLines trims the lines and drops the empty ones, except an empty
-// line after a line that ends with a backslash, which ends a continued
-// macro. With hdl, a space after a final backslash is kept, because it
-// ends an escaped identifier.
-func cleanLines(text string, hdl bool) string {
+// cleanLines trims the lines and drops the empty ones. With verilog, a
+// line that ends with a backslash continues a macro, so an empty line after
+// it is kept, because it ends the macro; and a space after a final
+// backslash is kept, because it ends an escaped identifier.
+func cleanLines(text string, verilog bool) string {
 	var kept []string
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.Trim(line, " \t\r")
-		if hdl && strings.HasSuffix(trimmed, "\\") && strings.TrimRight(line, " \t\r") != line {
+		if verilog && strings.HasSuffix(trimmed, "\\") && strings.TrimRight(line, " \t\r") != line {
 			trimmed += " "
 		}
-		if trimmed != "" || (len(kept) > 0 && strings.HasSuffix(kept[len(kept)-1], "\\")) {
+		if trimmed != "" || (verilog && len(kept) > 0 && strings.HasSuffix(kept[len(kept)-1], "\\")) {
 			kept = append(kept, trimmed)
 		}
 	}
@@ -240,22 +316,87 @@ func cleanLines(text string, hdl bool) string {
 	return strings.ReplaceAll(strings.Join(kept, "\n")+"\n", keepNewline, "\n")
 }
 
-// xdcComment matches a comment after a command: a semicolon, then #.
-var xdcComment = regexp.MustCompile(`;\s*#.*$`)
-
-// normalizeXDC removes Tcl comments, trailing semicolons and indentation.
+// normalizeXDC removes Tcl comments, empty commands, the semicolons that
+// end commands, and the whitespace around commands.
+//
+// It reads the text as Tcl does. A command ends at a newline or a
+// semicolon outside braces and quotes. A `#` where a command starts begins
+// a comment, which runs to the end of the line, or further when the line
+// ends with a backslash. A backslash escapes the character after it. Text
+// inside braces or quotes is copied exactly.
 func normalizeXDC(text string) string {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		code := strings.TrimSpace(line)
-		if strings.HasPrefix(code, "#") {
-			continue
+	var out, cmd strings.Builder
+	n := len(text)
+	depth := 0     // nesting of braces
+	quote := false // inside a quoted word, outside braces
+	// end finishes the current command.
+	end := func() {
+		c := strings.TrimSpace(cmd.String())
+		if c != "" {
+			out.WriteString(c)
+			out.WriteByte('\n')
 		}
-		code = xdcComment.ReplaceAllString(code, "")
-		code = strings.TrimRight(code, " \t;")
-		lines = append(lines, code)
+		cmd.Reset()
 	}
-	return cleanLines(strings.Join(lines, "\n"), false)
+	for i := 0; i < n; {
+		c := text[i]
+		top := depth == 0 && !quote
+		switch {
+		case c == '\\':
+			if i+1 < n && text[i+1] == '\n' && top {
+				// A continued line: Tcl reads the backslash, the newline
+				// and the next line's indentation as one space.
+				j := i + 2
+				for j < n && (text[j] == ' ' || text[j] == '\t') {
+					j++
+				}
+				if !strings.HasSuffix(cmd.String(), " ") {
+					cmd.WriteByte(' ')
+				}
+				i = j
+				continue
+			}
+			cmd.WriteByte(c)
+			if i+1 < n {
+				cmd.WriteByte(text[i+1])
+			}
+			i += 2
+		case top && c == '#' && strings.TrimSpace(cmd.String()) == "":
+			// A comment: skip to the end of the line that is not continued.
+			for i < n && text[i] != '\n' {
+				if text[i] == '\\' {
+					i++
+				}
+				i++
+			}
+		case top && (c == ' ' || c == '\t'):
+			// Tcl splits words on any run of whitespace, so one space does.
+			if !strings.HasSuffix(cmd.String(), " ") {
+				cmd.WriteByte(' ')
+			}
+			i++
+		case top && (c == '\n' || c == ';'):
+			end()
+			i++
+		case c == '{' && !quote:
+			depth++
+			cmd.WriteByte(c)
+			i++
+		case c == '}' && !quote && depth > 0:
+			depth--
+			cmd.WriteByte(c)
+			i++
+		case c == '"' && depth == 0:
+			quote = !quote
+			cmd.WriteByte(c)
+			i++
+		default:
+			cmd.WriteByte(c)
+			i++
+		}
+	}
+	end()
+	return out.String()
 }
 
 func run(args []string) error {
