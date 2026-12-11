@@ -1,0 +1,69 @@
+# normalize_sources, checked on the analysed actions. No test here runs
+# Vivado: the targets are tagged manual and only analysed.
+load("//internal:vivado_place_and_route2.bzl", "vivado_place_and_route2")
+load("//internal:vivado_synthesis2.bzl", "vivado_synthesis2")
+load(":normalize_test.bzl", "off_test", "on_test", "pnr_test")
+
+filegroup(
+    name = "data",
+    srcs = ["extra.dat"],
+)
+
+filegroup(
+    name = "xdcs",
+    srcs = ["top.xdc"],
+)
+
+vivado_synthesis2(
+    name = "synth_on",
+    srcs = [
+        "rom.mem",
+        "top.v",
+    ],
+    data = [":data"],
+    part = "xc7a200tfbg484-2",
+    tags = ["manual"],
+    top = "top",
+    xdcs = [":xdcs"],
+)
+
+vivado_synthesis2(
+    name = "synth_off",
+    srcs = [
+        "rom.mem",
+        "top.v",
+    ],
+    data = [":data"],
+    normalize_sources = False,
+    part = "xc7a200tfbg484-2",
+    tags = ["manual"],
+    top = "top",
+    xdcs = [":xdcs"],
+)
+
+on_test(
+    name = "on_test",
+    target_under_test = ":synth_on",
+)
+
+off_test(
+    name = "off_test",
+    target_under_test = ":synth_off",
+)
+
+filegroup(
+    name = "pnr_xdcs",
+    srcs = ["pnr.xdc"],
+)
+
+vivado_place_and_route2(
+    name = "pnr_on",
+    synthesis = ":synth_on",
+    tags = ["manual"],
+    xdcs = [":pnr_xdcs"],
+)
+
+pnr_test(
+    name = "pnr_test",
+    target_under_test = ":pnr_on",
+)
