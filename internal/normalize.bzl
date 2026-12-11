@@ -25,13 +25,18 @@ from the cache instead of running Vivado again.
 Comments that start with `synthesis`, `synopsys`, `pragma`,
 `translate_off`, `translate_on`, `rtl_synthesis` or `yosys` are kept, as
 are strings, character literals and escaped or extended identifiers.
-Line numbers are not kept: Vivado's messages name the copy, under this
-target's `<name>_normalized` directory, which mirrors the source tree.
-Other files, such as include files with other extensions and memory
-images, are linked into that directory too, so that relative references
-from the copies still resolve.
-Set this to `False` to give Vivado the files as they are, for example to
-read Vivado's messages against the original lines.
+The copies are under this target's `<name>_normalized` directory, which
+mirrors the source tree.
+Other files, such as include files with other extensions, memory images
+and the files of `data`, are linked into that directory too, so that
+relative references from the copies still resolve. The directory is also
+an include directory, so that includes by a path from the workspace root
+resolve.
+
+Line numbers and file names change, so Vivado's messages, and the
+SystemVerilog macros `` `__FILE__ `` and `` `__LINE__ ``, give those of the
+copy. Set this to `False` to give Vivado the files as they are, for
+example to read Vivado's messages against the original lines.
 """,
     ),
     "_hdlnorm": attr.label(
@@ -63,9 +68,8 @@ def normalized_tree_path(ctx):
       The path, under the output directory, that mirrors the execution
       root for this target's copies.
     """
-    pkg = ctx.label.package
-    root = ctx.bin_dir.path + ("/" + pkg if pkg else "")
-    return root + "/" + normalized_dir(ctx)
+    parts = [ctx.bin_dir.path, ctx.label.workspace_root, ctx.label.package]
+    return "/".join([p for p in parts if p] + [normalized_dir(ctx)])
 
 def _tree_path(src):
     """Gives a file's path inside the mirrored tree.
@@ -82,7 +86,7 @@ def _tree_path(src):
         return "external/" + src.short_path[3:]
     return src.short_path
 
-def normalized(ctx, files, made):
+def normalized(ctx, files, made, link_only = False):
     """Returns comment-free copies of the files that hdlnorm understands.
 
     Files of other kinds, such as memory images, and directories are
@@ -97,6 +101,9 @@ def normalized(ctx, files, made):
       made: a dict, shared by all the calls of one rule implementation, from
         a path in the mirrored tree to the source and the File made there,
         so that a file listed twice is copied once.
+      link_only: if True, every file is only linked into the mirrored tree,
+        and returned as it is. For files that Vivado does not read as
+        sources, such as `data`.
 
     Returns:
       A list of Files, in the same order as `files`.
@@ -106,7 +113,8 @@ def normalized(ctx, files, made):
     out = []
     for src in files:
         tree = _tree_path(src)
-        normalize = not src.is_directory and src.extension.lower() in _NORMALIZED_EXTENSIONS
+        normalize = (not link_only and not src.is_directory and
+                     src.extension.lower() in _NORMALIZED_EXTENSIONS)
         if tree in made:
             seen_src, copy, _ = made[tree]
             if seen_src.path != src.path:
