@@ -5,6 +5,7 @@ load(
     "vivado_place_and_route",
     "vivado_place_and_route2",
     "vivado_program_device",
+    "vivado_report",
     "vivado_simulation",
 
     # Version2
@@ -51,6 +52,18 @@ vivado_synthesis2(
     xdcs = [
         ":constraints",
     ],
+)
+
+# Reports on the checkpoint of `synth`, written by timing.tcl. A change of
+# timing.tcl runs Vivado for the reports only: the synthesis is cached.
+vivado_report(
+    name = "timing",
+    outs = [
+        "timing_paths.rpt",
+        "timing_summary.rpt",
+    ],
+    checkpoint = ":synth",
+    tcl = "timing.tcl",
 )
 
 vivado_place_and_route2(

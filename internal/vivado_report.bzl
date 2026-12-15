@@ -1,0 +1,219 @@
+"""Vivado report rule."""
+
+load(
+    "//internal:defines.bzl",
+    "DOCKER_RUN_SCRIPT_ATTRS",
+    "VIVADO_TOOLCHAIN_TYPE",
+    _script_cmd = "script_cmd",
+    _vivado_config = "vivado_config",
+)
+load(
+    "//internal:providers.bzl",
+    "VivadoSynthProvider",
+)
+
+def _tcl_word(text):
+    """Returns text as one braced TCL word."""
+    if "{" in text or "}" in text:
+        fail("a brace in a path can not be written into the TCL file: {}".format(text))
+    return "{" + text + "}"
+
+def _vivado_report_impl(ctx):
+    """Implementation for the vivado_report rule.
+
+    Args:
+      ctx: The rule context.
+
+    Returns:
+      A list of providers: DefaultInfo and OutputGroupInfo.
+    """
+    config = _vivado_config(ctx)
+    name = ctx.attr.name
+
+    # `vivado_synthesis` has the provider too, but writes no checkpoint.
+    dcp_file = getattr(ctx.attr.checkpoint[VivadoSynthProvider], "synth_dcp_file", None)
+    if not dcp_file:
+        fail("{} has no synthesis checkpoint: `checkpoint` takes a `vivado_synthesis2` target".format(ctx.attr.checkpoint.label))
+    script_file = ctx.file.tcl
+    xdc_files = ctx.files.xdcs
+    data_files = ctx.files.data
+    out_files = ctx.outputs.outs
+
+    # The names of `outs` as they are written in the BUILD file.
+    out_names = [label.name for label in ctx.attr.outs]
+
+    # Generate `tcl_file`, the script that Vivado runs: it opens the
+    # checkpoint and then sources the report script.
+    tcl_file = ctx.actions.declare_file("{}.report.tcl".format(name))
+    ctx.actions.expand_template(
+        template = ctx.file._batch_template,
+        output = tcl_file,
+        substitutions = {
+            "{{LABEL}}": "//{}:{}".format(ctx.label.package, name),
+            "{{CHECKPOINT}}": _tcl_word(dcp_file.path),
+            "{{XDCS}}": "\n".join([
+                "read_xdc {}".format(_tcl_word(f.path))
+                for f in xdc_files
+            ]),
+            "{{OUTS}}": "\n".join([
+                "    {} {}".format(_tcl_word(out_name), _tcl_word(f.path))
+                for (out_name, f) in zip(out_names, out_files)
+            ]),
+            "{{DATA}}": "\n".join([
+                "    {} {}".format(_tcl_word(f.short_path), _tcl_word(f.path))
+                for f in data_files
+            ]),
+            "{{SCRIPT}}": _tcl_word(script_file.path),
+        },
+    )
+
+    # Prepare the runner.
+    runner = config.runner
+    env = ctx.attr.env
+    mounts = {}
+    if ctx.attr.mount:
+        mounts.update(ctx.attr.mount)
+    mounts.update({
+        "/tmp/.X11-unix": "/tmp/.X11-unix:ro",
+    })
+
+    output_dir_path = "_report.work.{}".format(name)
+    output_dir = ctx.actions.declare_directory(output_dir_path)
+    cache_dir_rpath = "_report.cache.{}".format(name)
+    cache_dir = ctx.actions.declare_directory(cache_dir_rpath)
+
+    script = _script_cmd(
+        runner.executable.path,
+        output_dir.path,
+        cache_dir.path,
+        envs = ",".join(["{}={}".format(k, v) for (k, v) in env.items()]),
+        mounts = ",".join(["{}:{}".format(k, v) for (k, v) in mounts.items()]),
+        freeargs = [
+            "--net=host",
+            "-e",
+            "HOME=/work",
+        ],
+        container = config.container,
+    )
+
+    logfile = ctx.actions.declare_file("{}.log".format(name))
+
+    # The synthesis is no part of this action: a change of the report
+    # script, of `xdcs` or of `data` runs this action again, and the
+    # checkpoint comes from the cache.
+    ctx.actions.run_shell(
+        progress_message = "Vivado Report {}".format(name),
+        inputs = [tcl_file, dcp_file, script_file] + xdc_files + data_files,
+        outputs = out_files + [logfile, output_dir, cache_dir],
+        tools = [runner, ctx.executable._failure_report],
+        mnemonic = "VREPORT",
+        command = """\
+            mkdir -p {cache} &&
+            mkdir -p {work} && \
+            {script} \
+            LD_LIBRARY_PATH="{vivado_path}/lib/lnx64.o" \
+            {vivado_path}/bin/setEnvAndRunCmd.sh vivado \
+                -notrace -mode batch -source {report_tcl} \
+                2>&1 > {name} || {report} {name}
+        """.format(
+            report = ctx.executable._failure_report.path,
+            script = script,
+            vivado_path = config.vivado_path,
+            report_tcl = tcl_file.path,
+            cache = cache_dir.path,
+            work = output_dir.path,
+            name = logfile.path,
+        ),
+    )
+
+    return [
+        DefaultInfo(
+            # The reports, plus the log.
+            files = depset(out_files + [logfile]),
+        ),
+        OutputGroupInfo(
+            # The script that Vivado runs. Building it runs no Vivado.
+            tcl = depset([tcl_file]),
+        ),
+    ]
+
+vivado_report = rule(
+    implementation = _vivado_report_impl,
+    toolchains = [VIVADO_TOOLCHAIN_TYPE],
+    doc = """Runs a TCL report script on the checkpoint of a synthesis.
+
+The standard reports of `vivado_synthesis2` answer some questions. For any
+other one, such as the worst paths through a given net, the only hook is
+`post_synth_design`, and a change there runs the whole synthesis again.
+This rule is an action of its own: it opens the checkpoint that the
+synthesis wrote, reads `xdcs` if any, and sources `tcl`. A change of the
+script runs this action again, and the synthesis stays cached.
+
+```python
+vivado_report(
+    name = "paths",
+    checkpoint = ":core_synth",
+    tcl = "paths.tcl",
+    outs = [
+        "paths.rpt",
+        "summary.rpt",
+    ],
+)
+```
+
+Vivado runs in the execution root, as in the other rules, so the script
+does not write its files by a bare name. It finds two TCL arrays:
+
+* `report_out` has the path of each file of `outs`, by its name in `outs`.
+* `report_data` has the path of each file of `data`, by its path in the
+  workspace, such as `fpga/timing/blocks.tcl`.
+
+```tcl
+source $::report_data(fpga/timing/blocks.tcl)
+report_timing -max_paths 10 -file $::report_out(paths.rpt)
+report_timing_summary -file $::report_out(summary.rpt)
+```
+
+The run fails if the script fails, and if the script ends without one of
+the files of `outs`. The checkpoint is read and never written.
+
+Besides `outs`, the target has the log of the run, `<name>.log`. The
+output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
+""",
+    attrs = DOCKER_RUN_SCRIPT_ATTRS | {
+        "checkpoint": attr.label(
+            doc = "The `vivado_synthesis2` target whose checkpoint is opened",
+            mandatory = True,
+            providers = [VivadoSynthProvider],
+        ),
+        "tcl": attr.label(
+            doc = "The TCL report script, sourced after the checkpoint is open and `xdcs` are read",
+            mandatory = True,
+            allow_single_file = [".tcl"],
+        ),
+        "outs": attr.output_list(
+            doc = "The files that the script writes. The script finds the path of each in the TCL array `report_out`, by the name given here",
+            mandatory = True,
+            allow_empty = False,
+        ),
+        "xdcs": attr.label_list(
+            doc = "Constraint files, read in this order after the checkpoint is open",
+            allow_files = True,
+        ),
+        "data": attr.label_list(
+            doc = "Other files that the script reads, such as a TCL file that it sources. The script finds the path of each in the TCL array `report_data`, by its path in the workspace",
+            allow_files = True,
+        ),
+        "_batch_template": attr.label(
+            doc = "report template",
+            default = Label("//build/vivado:report_batch.tcl.template"),
+            allow_single_file = True,
+        ),
+        "_failure_report": attr.label(
+            doc = "What a failed run writes to the console: its errors and the end of its log",
+            default = Label("//internal:failure_report"),
+            executable = True,
+            cfg = "exec",
+        ),
+    },
+)
