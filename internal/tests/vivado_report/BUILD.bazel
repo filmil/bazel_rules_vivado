@@ -4,7 +4,7 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//internal:vivado_report.bzl", "vivado_report")
 load(":fake.bzl", "fake_checkpoint")
-load(":report_test.bzl", "report_action_test")
+load(":report_test.bzl", "brace_test", "no_checkpoint_test", "report_action_test")
 
 fake_checkpoint(
     name = "design",
@@ -21,6 +21,8 @@ vivado_report(
     ],
     checkpoint = ":design",
     data = ["blocks.tcl"],
+    env = {"REPORT_KIND": "timing"},
+    mount = {"/opt/parts": "/opt/parts:ro"},
     tags = ["manual"],
     tcl = "report.tcl",
     xdcs = ["extra.xdc"],
@@ -29,6 +31,47 @@ vivado_report(
 report_action_test(
     name = "report_action_test",
     target_under_test = ":report",
+)
+
+# No `xdcs` and no `data`.
+vivado_report(
+    name = "plain",
+    outs = ["plain.rpt"],
+    checkpoint = ":design",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+# What `vivado_synthesis` gives: no checkpoint. The rule refuses it.
+fake_checkpoint(
+    name = "no_checkpoint",
+)
+
+vivado_report(
+    name = "report_no_checkpoint",
+    outs = ["no_checkpoint.rpt"],
+    checkpoint = ":no_checkpoint",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+no_checkpoint_test(
+    name = "no_checkpoint_test",
+    target_under_test = ":report_no_checkpoint",
+)
+
+# A brace in a file name would end the TCL word early. The rule refuses it.
+vivado_report(
+    name = "report_brace",
+    outs = ["brace{.rpt"],
+    checkpoint = ":design",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+brace_test(
+    name = "brace_test",
+    target_under_test = ":report_brace",
 )
 
 filegroup(
@@ -47,6 +90,20 @@ genrule(
     cmd = "cp $< $@",
 )
 
+filegroup(
+    name = "plain_tcl",
+    srcs = [":plain"],
+    output_group = "tcl",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "plain_tcl_copy",
+    srcs = [":plain_tcl"],
+    outs = ["plain_copy.tcl"],
+    cmd = "cp $< $@",
+)
+
 sh_test(
     name = "wrapper_test",
     srcs = ["wrapper_test.sh"],
@@ -56,12 +113,16 @@ sh_test(
         "$(rootpath vivado_stub.tcl)",
         "$(rootpath report.tcl)",
         "$(rootpath blocks.tcl)",
+        "$(rootpath :plain_tcl_copy)",
+        "$(rootpath plain.tcl)",
     ],
     data = [
         "blocks.tcl",
         "expected.report.tcl",
+        "plain.tcl",
         "report.tcl",
         "vivado_stub.tcl",
+        ":plain_tcl_copy",
         ":report_tcl_copy",
     ],
 )

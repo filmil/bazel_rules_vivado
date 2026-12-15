@@ -14,8 +14,9 @@ load(
 
 def _tcl_word(text):
     """Returns text as one braced TCL word."""
-    if "{" in text or "}" in text:
-        fail("a brace in a path can not be written into the TCL file: {}".format(text))
+    for char in ["{", "}", "\\"]:
+        if char in text:
+            fail("a path with a brace or a backslash can not be written into the TCL file: {}".format(text))
     return "{" + text + "}"
 
 def _vivado_report_impl(ctx):
@@ -98,6 +99,9 @@ def _vivado_report_impl(ctx):
 
     logfile = ctx.actions.declare_file("{}.log".format(name))
 
+    # Vivado is told to write no vivado.log and no vivado.jou: they would
+    # land in the execution root, where report actions that run without a
+    # sandbox share them. `logfile` has the same text.
     # The synthesis is no part of this action: a change of the report
     # script, of `xdcs` or of `data` runs this action again, and the
     # checkpoint comes from the cache.
@@ -113,7 +117,7 @@ def _vivado_report_impl(ctx):
             {script} \
             LD_LIBRARY_PATH="{vivado_path}/lib/lnx64.o" \
             {vivado_path}/bin/setEnvAndRunCmd.sh vivado \
-                -notrace -mode batch -source {report_tcl} \
+                -notrace -nolog -nojournal -mode batch -source {report_tcl} \
                 2>&1 > {name} || {report} {name}
         """.format(
             report = ctx.executable._failure_report.path,
@@ -150,9 +154,11 @@ synthesis wrote, reads `xdcs` if any, and sources `tcl`. A change of the
 script runs this action again, and the synthesis stays cached.
 
 ```python
+# fpga/timing/BUILD.bazel
 vivado_report(
     name = "paths",
     checkpoint = ":core_synth",
+    data = ["blocks.tcl"],
     tcl = "paths.tcl",
     outs = [
         "paths.rpt",
@@ -166,7 +172,8 @@ does not write its files by a bare name. It finds two TCL arrays:
 
 * `report_out` has the path of each file of `outs`, by its name in `outs`.
 * `report_data` has the path of each file of `data`, by its path in the
-  workspace, such as `fpga/timing/blocks.tcl`.
+  workspace, such as `fpga/timing/blocks.tcl`. That is the `short_path` of
+  the file, so a file of another repository has `../<repository>/` in front.
 
 ```tcl
 source $::report_data(fpga/timing/blocks.tcl)
@@ -177,7 +184,8 @@ report_timing_summary -file $::report_out(summary.rpt)
 The rule does not create or truncate the files of `outs`: the script may
 write one file with several commands, such as `report_timing -append`.
 The run fails if the script fails, and if the script ends without one of
-the files of `outs`. The checkpoint is read and never written.
+the files of `outs`; the script may change the directory. The checkpoint
+is read and never written.
 
 The checkpoint has the constraints that the synthesis applied, such as
 the clocks. `xdcs` is for constraints that the checkpoint lacks. A file

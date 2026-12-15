@@ -1,4 +1,5 @@
-"""Analysis test: the action of vivado_report, with its inputs and outputs."""
+"""Analysis tests: the action of vivado_report, with its inputs and outputs,
+and the targets that the rule refuses."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 
@@ -37,6 +38,7 @@ def _report_action_test_impl(ctx):
     # takes its output, and a failed run goes to the failure report.
     _in_order(env, action.argv[-1], [
         "setEnvAndRunCmd.sh vivado",
+        "-nolog -nojournal",
         "-mode batch -source ",
         here + "report.report.tcl",
         "2>&1 > ",
@@ -45,6 +47,10 @@ def _report_action_test_impl(ctx):
         "failure_report",
         here + "report.log",
     ])
+
+    # `env` and `mount` of the target reach the runner.
+    for part in ["--envs=REPORT_KIND=timing", "/opt/parts:/opt/parts:ro"]:
+        asserts.true(env, part in action.argv[-1], "%r missing in: %s" % (part, action.argv[-1]))
 
     # The checkpoint, the generated script, the report script, the
     # constraints and the data are inputs. A change of any of them runs
@@ -84,3 +90,17 @@ def _report_action_test_impl(ctx):
     return analysistest.end(env)
 
 report_action_test = analysistest.make(_report_action_test_impl)
+
+def _no_checkpoint_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "has no synthesis checkpoint")
+    return analysistest.end(env)
+
+no_checkpoint_test = analysistest.make(_no_checkpoint_test_impl, expect_failure = True)
+
+def _brace_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "can not be written into the TCL file")
+    return analysistest.end(env)
+
+brace_test = analysistest.make(_brace_test_impl, expect_failure = True)

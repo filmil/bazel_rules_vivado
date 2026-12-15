@@ -22,6 +22,16 @@ array set report_data {
     {internal/tests/vivado_report/blocks.tcl} {internal/tests/vivado_report/blocks.tcl}
 }
 
+# What Step 5 checks, apart from what the report script may change: the
+# array `report_out`, and the directory.
+namespace eval ::rules_vivado {
+    variable report_expected {}
+}
+foreach report_name [lsort [array names report_out]] {
+    lappend ::rules_vivado::report_expected $report_name \
+        $report_out($report_name) [file normalize $report_out($report_name)]
+}
+
 # Step 4: Run the report script. An error in it fails the run.
 if { [catch { source {internal/tests/vivado_report/report.tcl} } err] } {
     puts "ERROR: the report script failed: $err"
@@ -31,9 +41,9 @@ if { [catch { source {internal/tests/vivado_report/report.tcl} } err] } {
 
 # Step 5: Every file of `outs` must be there now.
 set report_missing 0
-foreach report_name [lsort [array names report_out]] {
-    if { ![file exists $report_out($report_name)] } {
-        puts "ERROR: the report script did not write $report_name, expected at $report_out($report_name)"
+foreach {report_name report_path report_file} $::rules_vivado::report_expected {
+    if { ![file isfile $report_file] } {
+        puts "ERROR: the report script did not write $report_name, expected at $report_path"
         set report_missing 1
     }
 }
