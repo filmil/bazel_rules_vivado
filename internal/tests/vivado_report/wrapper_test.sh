@@ -49,7 +49,8 @@ bin="BIN/$(dirname "${script}")"
 
 # 1. The report script of the BUILD file: the run passes, the checkpoint
 #    and the constraints come before the report script, and the report
-#    script finds its data file and writes both files.
+#    script finds its data file and writes both files. What it writes
+#    into one file in two steps is all there at the end.
 new_world < "${script}"
 run || fail "1: the run failed"
 cat > "${dir}/calls.expected" <<CALLS
@@ -58,7 +59,8 @@ read_xdc $(dirname "${script}")/extra.xdc
 report script
 CALLS
 diff -u "${dir}/calls.expected" "${root}/calls.log" > "${out}" 2>&1 || fail "1: wrong calls, or wrong order"
-[ "$(cat "${root}/${bin}/summary.rpt")" = "blocks: alu regfile" ] || fail "1: wrong summary.rpt"
+printf 'blocks: alu regfile\nsecond step\n' > "${dir}/summary.expected"
+diff -u "${dir}/summary.expected" "${root}/${bin}/summary.rpt" > "${out}" 2>&1 || fail "1: wrong summary.rpt"
 [ -s "${root}/${bin}/paths/worst.rpt" ] || fail "1: no paths/worst.rpt"
 
 # 2. A report script that fails: the run fails, with an ERROR line that

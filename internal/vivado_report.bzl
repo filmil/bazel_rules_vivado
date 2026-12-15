@@ -174,8 +174,15 @@ report_timing -max_paths 10 -file $::report_out(paths.rpt)
 report_timing_summary -file $::report_out(summary.rpt)
 ```
 
+The rule does not create or truncate the files of `outs`: the script may
+write one file with several commands, such as `report_timing -append`.
 The run fails if the script fails, and if the script ends without one of
 the files of `outs`. The checkpoint is read and never written.
+
+The checkpoint has the constraints that the synthesis applied, such as
+the clocks. `xdcs` is for constraints that the checkpoint lacks. A file
+of the synthesis that is listed here again is read a second time, and
+Vivado then defines its clocks again.
 
 Besides `outs`, the target has the log of the run, `<name>.log`. The
 output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
@@ -197,7 +204,7 @@ output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
             allow_empty = False,
         ),
         "xdcs": attr.label_list(
-            doc = "Constraint files, read in this order after the checkpoint is open",
+            doc = "Constraint files that the checkpoint lacks, read in this order after the checkpoint is open. The checkpoint has the constraints of the synthesis already; do not list those again",
             allow_files = True,
         ),
         "data": attr.label_list(
