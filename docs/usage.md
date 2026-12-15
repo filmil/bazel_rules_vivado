@@ -129,6 +129,9 @@ report_timing_summary -file $::report_out(timing_summary.rpt)
 report_timing -max_paths 10 -file $::report_out(timing_paths.rpt)
 ```
 
+The checkpoint has the constraints of the synthesis already, so `xdcs`
+is only for constraints that it lacks.
+
 The build fails if the script fails, or ends without one of the files of
 `outs`. `//ip/generics:timing` in the integration workspace is this
 example.
