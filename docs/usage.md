@@ -89,3 +89,46 @@ project file say, names the file in `config` as `data:<name>` and lists
 it in `data`; the rule copies it into the IP's own directory before the
 configuration is set, which is where such an IP reads it from.
 
+
+## Reports on a synthesis checkpoint
+
+`vivado_report` runs a TCL script of yours on the checkpoint that a
+`vivado_synthesis2` target wrote, and keeps the files the script writes:
+
+```python
+vivado_synthesis2(
+    name = "synth",
+    srcs = [":srcs"],
+    part = "xc7a200tfbg484-2",
+    top = "test",
+)
+
+vivado_report(
+    name = "timing",
+    outs = [
+        "timing_paths.rpt",
+        "timing_summary.rpt",
+    ],
+    checkpoint = ":synth",
+    tcl = "timing.tcl",
+)
+```
+
+The report is an action of its own. A change of `timing.tcl` runs Vivado
+for the reports only, and the synthesis comes from the cache; the same
+commands in `post_synth_design` would run the synthesis again.
+
+Vivado runs in the execution root, so the script takes the path of each
+file from a TCL array: `report_out` for the files of `outs`, by the name
+in `outs`, and `report_data` for the files of `data`, by their path in the
+workspace.
+
+```tcl
+# timing.tcl
+report_timing_summary -file $::report_out(timing_summary.rpt)
+report_timing -max_paths 10 -file $::report_out(timing_paths.rpt)
+```
+
+The build fails if the script fails, or ends without one of the files of
+`outs`. `//ip/generics:timing` in the integration workspace is this
+example.

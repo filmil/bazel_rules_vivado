@@ -10,6 +10,7 @@ exports_files([
     "compile_simlib.tcl.template",
     "xsim.tcl.template",
     "generate_ip.tcl.template",
+    "report_batch.tcl.template",
 ])
 
 filegroup(
@@ -62,6 +63,7 @@ bzl_library(
         "//internal:vivado_project",
         "//internal:vivado_read_ila",
         "//internal:vivado_repl",
+        "//internal:vivado_report",
         "//internal:vivado_simulation",
         "//internal:vivado_synthesis",
         "//internal:vivado_synthesis2",

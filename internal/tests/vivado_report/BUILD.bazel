@@ -1,0 +1,67 @@
+# vivado_report, without a Vivado run: the action is read from the
+# analysed target, and the TCL that the rule writes for Vivado is compared
+# with a golden file and run with tclsh.
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//internal:vivado_report.bzl", "vivado_report")
+load(":fake.bzl", "fake_checkpoint")
+load(":report_test.bzl", "report_action_test")
+
+fake_checkpoint(
+    name = "design",
+    dcp = "design.dcp",
+)
+
+# Manual: building it whole would run Vivado. The tests below analyse it,
+# and ask only for its TCL.
+vivado_report(
+    name = "report",
+    outs = [
+        "paths/worst.rpt",
+        "summary.rpt",
+    ],
+    checkpoint = ":design",
+    data = ["blocks.tcl"],
+    tags = ["manual"],
+    tcl = "report.tcl",
+    xdcs = ["extra.xdc"],
+)
+
+report_action_test(
+    name = "report_action_test",
+    target_under_test = ":report",
+)
+
+filegroup(
+    name = "report_tcl",
+    srcs = [":report"],
+    output_group = "tcl",
+    tags = ["manual"],
+)
+
+# A copy of the TCL alone. The filegroup is manual and read only through
+# this copy.
+genrule(
+    name = "report_tcl_copy",
+    srcs = [":report_tcl"],
+    outs = ["report_copy.tcl"],
+    cmd = "cp $< $@",
+)
+
+sh_test(
+    name = "wrapper_test",
+    srcs = ["wrapper_test.sh"],
+    args = [
+        "$(rootpath :report_tcl_copy)",
+        "$(rootpath expected.report.tcl)",
+        "$(rootpath vivado_stub.tcl)",
+        "$(rootpath report.tcl)",
+        "$(rootpath blocks.tcl)",
+    ],
+    data = [
+        "blocks.tcl",
+        "expected.report.tcl",
+        "report.tcl",
+        "vivado_stub.tcl",
+        ":report_tcl_copy",
+    ],
+)
