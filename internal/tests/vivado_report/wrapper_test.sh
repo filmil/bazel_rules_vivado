@@ -7,17 +7,22 @@
 # directory laid out like the execution root. It opens the checkpoint and
 # reads the constraints before the report script runs, it fails with an
 # ERROR line if the report script fails, and it fails with an ERROR line
-# for each file of `outs` that the report script did not write.
+# for each file of `outs` that the report script did not write, whatever
+# the report script did to the array `report_out` and to the directory.
+# Last, the script of a target without `xdcs` and `data` runs too.
 #
 # Needs tclsh, on Debian and Ubuntu from the package `tcl`.
 #
 # Usage: wrapper_test.sh <generated> <expected> <stub> <report script> <data file>
+#          <generated, no xdcs and data> <its report script>
 set -u
 generated="$1"
 expected="$2"
 stub="$3"
 script="$4"
 data="$5"
+plain_generated="$6"
+plain_script="$7"
 dir="${TEST_TMPDIR:-$(mktemp -d)}"
 out="${dir}/out"
 fail() { echo "FAIL: $*"; echo "--- output of the last run:"; cat "${out}"; exit 1; }
@@ -42,8 +47,9 @@ new_world() {
   cp "${data}" "${root}/${data}"
   cat > "${root}/${script}"
 }
-# Runs the generated script in the directory of the scenario.
-run() { (cd "${root}" && tclsh "${stub_abs}" "${wrapper}") > "${out}" 2>&1; }
+# Runs the generated script, or the one given, in the directory of the
+# scenario.
+run() { (cd "${root}" && tclsh "${stub_abs}" "${1:-${wrapper}}") > "${out}" 2>&1; }
 stub_abs="$(pwd)/${stub}"
 bin="BIN/$(dirname "${script}")"
 
@@ -84,5 +90,48 @@ grep -q 'did not write summary.rpt' "${out}" && fail "3: an ERROR line for summa
 new_world < /dev/null
 run && fail "4: the run passed without any file"
 [ "$(grep -c '^ERROR: the report script did not write ' "${out}")" -eq 2 ] || fail "4: not two ERROR lines"
+
+# 5. A report script that writes both files, and then leaves the directory
+#    and drops the array: the run passes, the files are found.
+new_world <<'SCRIPT'
+close [open $::report_out(summary.rpt) w]
+close [open $::report_out(paths/worst.rpt) w]
+cd /
+unset ::report_out
+SCRIPT
+run || fail "5: the run failed, with both files written"
+
+# 6. The same with one file: the run fails and names the other one, by
+#    the path that the BUILD file leads to.
+new_world <<'SCRIPT'
+close [open $::report_out(summary.rpt) w]
+cd /
+unset ::report_out
+SCRIPT
+run && fail "6: the run passed without paths/worst.rpt"
+grep -q "^ERROR: the report script did not write paths/worst.rpt, expected at ${bin}/paths/worst.rpt\$" "${out}" || fail "6: no ERROR line for paths/worst.rpt"
+grep -q 'did not write summary.rpt' "${out}" && fail "6: an ERROR line for summary.rpt, which is there"
+
+# 7. A directory in the place of a file is no file.
+new_world <<'SCRIPT'
+close [open $::report_out(summary.rpt) w]
+file mkdir $::report_out(paths/worst.rpt)
+SCRIPT
+run && fail "7: the run passed with a directory for paths/worst.rpt"
+grep -q '^ERROR: the report script did not write paths/worst.rpt, ' "${out}" || fail "7: no ERROR line for paths/worst.rpt"
+
+# 8. A target without `xdcs` and `data`: the generated script has no
+#    read_xdc, and runs.
+plain_wrapper="${dir}/plain_wrapper.tcl"
+sed -e 's|bazel-out/[^/]*/bin/|BIN/|g' "${plain_generated}" > "${plain_wrapper}"
+new_world < /dev/null
+cp "${plain_script}" "${root}/${plain_script}"
+run "${plain_wrapper}" || fail "8: the run failed"
+cat > "${dir}/calls.expected" <<CALLS
+open_checkpoint $(dirname "${script}")/design.dcp
+plain script
+CALLS
+diff -u "${dir}/calls.expected" "${root}/calls.log" > "${out}" 2>&1 || fail "8: wrong calls"
+[ -f "${root}/${bin}/plain.rpt" ] || fail "8: no plain.rpt"
 
 echo PASS
