@@ -9,6 +9,7 @@ load(
 )
 load(
     "//internal:providers.bzl",
+    "VivadoPnrProvider",
     "VivadoSynthProvider",
 )
 
@@ -31,10 +32,15 @@ def _vivado_report_impl(ctx):
     config = _vivado_config(ctx)
     name = ctx.attr.name
 
-    # `vivado_synthesis` has the provider too, but writes no checkpoint.
-    dcp_file = getattr(ctx.attr.checkpoint[VivadoSynthProvider], "synth_dcp_file", None)
+    # A place and route gives the checkpoint of the routed design, and a
+    # synthesis the one of the synthesized design. `vivado_synthesis` has
+    # the provider of a synthesis too, but writes no checkpoint.
+    if VivadoPnrProvider in ctx.attr.checkpoint:
+        dcp_file = ctx.attr.checkpoint[VivadoPnrProvider].pnr_dcp_file
+    else:
+        dcp_file = getattr(ctx.attr.checkpoint[VivadoSynthProvider], "synth_dcp_file", None)
     if not dcp_file:
-        fail("{} has no synthesis checkpoint: `checkpoint` takes a `vivado_synthesis2` target".format(ctx.attr.checkpoint.label))
+        fail("{} has no synthesis checkpoint: `checkpoint` takes a `vivado_synthesis2` or a `vivado_place_and_route2` target".format(ctx.attr.checkpoint.label))
     script_file = ctx.file.tcl
     xdc_files = ctx.files.xdcs
     data_files = ctx.files.data
@@ -102,9 +108,9 @@ def _vivado_report_impl(ctx):
     # Vivado is told to write no vivado.log and no vivado.jou: they would
     # land in the execution root, where report actions that run without a
     # sandbox share them. `logfile` has the same text.
-    # The synthesis is no part of this action: a change of the report
-    # script, of `xdcs` or of `data` runs this action again, and the
-    # checkpoint comes from the cache.
+    # The step that wrote the checkpoint is no part of this action: a
+    # change of the report script, of `xdcs` or of `data` runs this action
+    # again, and the checkpoint comes from the cache.
     ctx.actions.run_shell(
         progress_message = "Vivado Report {}".format(name),
         inputs = [tcl_file, dcp_file, script_file] + xdc_files + data_files,
@@ -144,7 +150,7 @@ def _vivado_report_impl(ctx):
 vivado_report = rule(
     implementation = _vivado_report_impl,
     toolchains = [VIVADO_TOOLCHAIN_TYPE],
-    doc = """Runs a TCL report script on the checkpoint of a synthesis.
+    doc = """Runs a TCL report script on the checkpoint of a synthesis, or of a place and route.
 
 The standard reports of `vivado_synthesis2` answer some questions. For any
 other one, such as the worst paths through a given net, the only hook is
@@ -152,6 +158,11 @@ other one, such as the worst paths through a given net, the only hook is
 This rule is an action of its own: it opens the checkpoint that the
 synthesis wrote, reads `xdcs` if any, and sources `tcl`. A change of the
 script runs this action again, and the synthesis stays cached.
+
+`checkpoint` may be a `vivado_place_and_route2` target as well. The script
+then finds the routed design, as it was after `post_route_design`, and can
+report what is known only after routing, such as the timing with the real
+net delays. The place and route stays cached in the same way.
 
 ```python
 # fpga/timing/BUILD.bazel
@@ -188,8 +199,9 @@ the files of `outs`; the script may change the directory. The checkpoint
 is read and never written.
 
 The checkpoint has the constraints that the synthesis applied, such as
-the clocks. `xdcs` is for constraints that the checkpoint lacks. A file
-of the synthesis that is listed here again is read a second time, and
+the clocks, and the one of a place and route has the `xdcs` of that step
+too. `xdcs` is for constraints that the checkpoint lacks. A file that is
+in the checkpoint and is listed here again is read a second time, and
 Vivado then defines its clocks again.
 
 Besides `outs`, the target has the log of the run, `<name>.log`. The
@@ -197,9 +209,9 @@ output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
 """,
     attrs = DOCKER_RUN_SCRIPT_ATTRS | {
         "checkpoint": attr.label(
-            doc = "The `vivado_synthesis2` target whose checkpoint is opened",
+            doc = "The `vivado_synthesis2` or `vivado_place_and_route2` target whose checkpoint is opened",
             mandatory = True,
-            providers = [VivadoSynthProvider],
+            providers = [[VivadoSynthProvider], [VivadoPnrProvider]],
         ),
         "tcl": attr.label(
             doc = "The TCL report script, sourced after the checkpoint is open and `xdcs` are read",
@@ -212,7 +224,7 @@ output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
             allow_empty = False,
         ),
         "xdcs": attr.label_list(
-            doc = "Constraint files that the checkpoint lacks, read in this order after the checkpoint is open. The checkpoint has the constraints of the synthesis already; do not list those again",
+            doc = "Constraint files that the checkpoint lacks, read in this order after the checkpoint is open. The checkpoint has the constraints of the step that wrote it, and of the steps before; do not list those again",
             allow_files = True,
         ),
         "data": attr.label_list(

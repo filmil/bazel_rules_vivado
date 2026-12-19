@@ -82,6 +82,25 @@ A library of files used for vivado
 | <a id="VivadoLibraryProvider-unisims_libs"></a>unisims_libs |  A boolean indicating if this library contains UNISIMs    |
 
 
+<a id="VivadoPnrProvider"></a>
+
+## VivadoPnrProvider
+
+<pre>
+load("@rules_vivado//internal:providers.bzl", "VivadoPnrProvider")
+
+VivadoPnrProvider(<a href="#VivadoPnrProvider-pnr_dcp_file">pnr_dcp_file</a>)
+</pre>
+
+Information about the place and route step
+
+**FIELDS**
+
+| Name  | Description |
+| :------------- | :------------- |
+| <a id="VivadoPnrProvider-pnr_dcp_file"></a>pnr_dcp_file |  The DCP file of the place and route step: the routed design    |
+
+
 <a id="VivadoSimulationProvider"></a>
 
 ## VivadoSimulationProvider

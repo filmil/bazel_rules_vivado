@@ -2,9 +2,10 @@
 # analysed target, and the TCL that the rule writes for Vivado is compared
 # with a golden file and run with tclsh.
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//internal:vivado_place_and_route2.bzl", "vivado_place_and_route2")
 load("//internal:vivado_report.bzl", "vivado_report")
 load(":fake.bzl", "fake_checkpoint")
-load(":report_test.bzl", "brace_test", "no_checkpoint_test", "report_action_test")
+load(":report_test.bzl", "brace_test", "no_checkpoint_test", "report_action_test", "routed_action_test")
 
 fake_checkpoint(
     name = "design",
@@ -40,6 +41,28 @@ vivado_report(
     checkpoint = ":design",
     tags = ["manual"],
     tcl = "plain.tcl",
+)
+
+# A place and route of the fake synthesis, by the rule itself. Manual, like
+# its report: building either whole would run Vivado.
+vivado_place_and_route2(
+    name = "routed",
+    synthesis = ":design",
+    tags = ["manual"],
+)
+
+# The checkpoint of a place and route: the routed design.
+vivado_report(
+    name = "report_routed",
+    outs = ["routed.rpt"],
+    checkpoint = ":routed",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+routed_action_test(
+    name = "routed_action_test",
+    target_under_test = ":report_routed",
 )
 
 # What `vivado_synthesis` gives: no checkpoint. The rule refuses it.
