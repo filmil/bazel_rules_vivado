@@ -71,6 +71,19 @@ vivado_place_and_route2(
     synthesis = ":synth",
 )
 
+# Reports on the checkpoint of `pnr`, the routed design, written by
+# timing_routed.tcl. A change of timing_routed.tcl runs Vivado for the
+# reports only: the place and route is cached.
+vivado_report(
+    name = "timing_routed",
+    outs = [
+        "route_status.rpt",
+        "timing_routed_summary.rpt",
+    ],
+    checkpoint = ":pnr",
+    tcl = "timing_routed.tcl",
+)
+
 vivado_simulation(
     name = "sim",
     library = ":lib",

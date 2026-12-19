@@ -1,5 +1,6 @@
 """Analysis tests: the action of vivado_report, with its inputs and outputs,
-and the targets that the rule refuses."""
+for the checkpoint of a synthesis and of a place and route, and the targets
+that the rule refuses."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 
@@ -91,12 +92,63 @@ def _report_action_test_impl(ctx):
 
 report_action_test = analysistest.make(_report_action_test_impl)
 
+def _routed_action_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    here = "internal/tests/vivado_report/"
+
+    # What `vivado_place_and_route2` writes for the target `routed`.
+    routed = here + "routed.pnr.dcp"
+
+    # The generated script opens the checkpoint of the place and route.
+    templates = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "TemplateExpand"
+    ]
+    asserts.equals(env, 1, len(templates), "expected one TemplateExpand action")
+    for template in templates:
+        word = template.substitutions.get("{{CHECKPOINT}}", "")
+        asserts.true(
+            env,
+            word.startswith("{") and word.endswith("/" + routed + "}"),
+            "the script opens %s, not the checkpoint of the place and route" % word,
+        )
+
+    # That checkpoint is an input of the report, and the one of the
+    # synthesis is not: the report runs again when the routed design
+    # changes, and only then.
+    actions = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "VREPORT"
+    ]
+    asserts.equals(env, 1, len(actions), "expected one VREPORT action")
+    for action in actions:
+        inputs = [f.path for f in action.inputs.to_list()]
+        _has(env, "inputs", inputs, "/" + routed)
+        asserts.equals(
+            env,
+            [],
+            [p for p in inputs if p.endswith(here + "design.dcp")],
+            "the checkpoint of the synthesis is an input of the report",
+        )
+    return analysistest.end(env)
+
+routed_action_test = analysistest.make(_routed_action_test_impl)
+
 def _no_checkpoint_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "has no synthesis checkpoint")
+    asserts.expect_failure(env, "has no checkpoint")
     return analysistest.end(env)
 
 no_checkpoint_test = analysistest.make(_no_checkpoint_test_impl, expect_failure = True)
+
+def _no_provider_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "does not have mandatory providers")
+    return analysistest.end(env)
+
+no_provider_test = analysistest.make(_no_provider_test_impl, expect_failure = True)
 
 def _brace_test_impl(ctx):
     env = analysistest.begin(ctx)

@@ -46,6 +46,13 @@ VivadoSynthProvider = provider(
     },
 )
 
+VivadoPnrProvider = provider(
+    "Information about the place and route step",
+    fields = {
+        "pnr_dcp_file": "The DCP file of the place and route step: the routed design",
+    },
+)
+
 VivadoBitstreamProvider = provider(
     "Information about the bitstream",
     fields = {

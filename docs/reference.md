@@ -14,7 +14,7 @@
 | `internal/vivado_program_device.bzl` | [internal/vivado_program_device.md](../internal/vivado_program_device.md) | Rule for programming a device |
 | `internal/vivado_project.bzl` | [internal/vivado_project.md](../internal/vivado_project.md) | Rule for defining a Vivado project |
 | `internal/vivado_repl.bzl` | [internal/vivado_repl.md](../internal/vivado_repl.md) | Rule for running Vivado REPL |
-| `internal/vivado_report.bzl` | [internal/vivado_report.md](../internal/vivado_report.md) | Rule for a TCL report on a synthesis checkpoint |
+| `internal/vivado_report.bzl` | [internal/vivado_report.md](../internal/vivado_report.md) | Rule for a TCL report on the checkpoint of a synthesis or of a place and route |
 | `internal/vivado_gui.bzl` | [internal/vivado_gui.md](../internal/vivado_gui.md) | Rule for running Vivado GUI |
 | `internal/vivado_ip.bzl` | [internal/vivado_ip.md](../internal/vivado_ip.md) | Rule for generating custom AMD IP |
 | `internal/vivado_simulation.bzl` | [internal/vivado_simulation.md](../internal/vivado_simulation.md) | Rule for running Vivado simulation |
