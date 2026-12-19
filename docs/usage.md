@@ -90,6 +90,8 @@ it in `data`; the rule copies it into the IP's own directory before the
 configuration is set, which is where such an IP reads it from.
 
 
+<a id="reports-on-a-synthesis-checkpoint"></a>
+
 ## Reports on a checkpoint
 
 `vivado_report` runs a TCL script of yours on the checkpoint that a
