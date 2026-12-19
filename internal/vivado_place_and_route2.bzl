@@ -1,6 +1,12 @@
 """Vivado place and route2 rule."""
 
 load(
+    "//internal:normalize.bzl",
+    "NORMALIZE_XDC_ATTRS",
+    _mirrored_others = "mirrored_others",
+    _normalized = "normalized",
+)
+load(
     "//internal:defines.bzl",
     "DOCKER_RUN_SCRIPT_ATTRS",
     "VIVADO_TOOLCHAIN_TYPE",
@@ -52,9 +58,11 @@ def _vivado_place_and_route2_impl(ctx):
 
     xdc_files = []
     xdc_files_paths = []
+    made = {}
     for target in ctx.attr.xdcs:
-        xdc_files_paths += [file.path for file in target.files.to_list()]
-        xdc_files += target.files.to_list()
+        files = _normalized(ctx, target.files.to_list(), made)
+        xdc_files_paths += [file.path for file in files]
+        xdc_files += files
     inputs += xdc_files
 
     args.add("--custom-filename", tcl_file.path)
@@ -117,7 +125,7 @@ def _vivado_place_and_route2_impl(ctx):
     )
 
     outputs = [output_dcp_file, drc_report_file, timing_summary_file, utilization_file, bit_file, probes_file]
-    inputs = [tcl_file, input_dcp_file] + xdc_files
+    inputs = [tcl_file, input_dcp_file] + xdc_files + _mirrored_others(made)
     logfile = ctx.actions.declare_file("{}.log".format(ctx.attr.name))
     script_file = ctx.actions.declare_file("{}.script".format(ctx.attr.name))
     ctx.actions.write(script_file, content = script)
@@ -166,7 +174,7 @@ def _vivado_place_and_route2_impl(ctx):
 vivado_place_and_route2 = rule(
     implementation = _vivado_place_and_route2_impl,
     toolchains = [VIVADO_TOOLCHAIN_TYPE],
-    attrs = DOCKER_RUN_SCRIPT_ATTRS | {
+    attrs = DOCKER_RUN_SCRIPT_ATTRS | NORMALIZE_XDC_ATTRS | {
         "synthesis": attr.label(
             doc = "The mandatory synth2 target to use",
             mandatory = True,
