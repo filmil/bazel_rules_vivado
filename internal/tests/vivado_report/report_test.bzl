@@ -107,7 +107,7 @@ def _routed_action_test_impl(ctx):
     ]
     asserts.equals(env, 1, len(templates), "expected one TemplateExpand action")
     for template in templates:
-        word = template.substitutions["{{CHECKPOINT}}"]
+        word = template.substitutions.get("{{CHECKPOINT}}", "")
         asserts.true(
             env,
             word.startswith("{") and word.endswith("/" + routed + "}"),
@@ -138,10 +138,17 @@ routed_action_test = analysistest.make(_routed_action_test_impl)
 
 def _no_checkpoint_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "has no synthesis checkpoint")
+    asserts.expect_failure(env, "has no checkpoint")
     return analysistest.end(env)
 
 no_checkpoint_test = analysistest.make(_no_checkpoint_test_impl, expect_failure = True)
+
+def _no_provider_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "does not have mandatory providers")
+    return analysistest.end(env)
+
+no_provider_test = analysistest.make(_no_provider_test_impl, expect_failure = True)
 
 def _brace_test_impl(ctx):
     env = analysistest.begin(ctx)

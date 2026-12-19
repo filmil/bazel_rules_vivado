@@ -4,8 +4,8 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//internal:vivado_place_and_route2.bzl", "vivado_place_and_route2")
 load("//internal:vivado_report.bzl", "vivado_report")
-load(":fake.bzl", "fake_checkpoint")
-load(":report_test.bzl", "brace_test", "no_checkpoint_test", "report_action_test", "routed_action_test")
+load(":fake.bzl", "fake_bitstream", "fake_checkpoint", "fake_routed_no_checkpoint")
+load(":report_test.bzl", "brace_test", "no_checkpoint_test", "no_provider_test", "report_action_test", "routed_action_test")
 
 fake_checkpoint(
     name = "design",
@@ -81,6 +81,45 @@ vivado_report(
 no_checkpoint_test(
     name = "no_checkpoint_test",
     target_under_test = ":report_no_checkpoint",
+)
+
+# The provider of a place and route, without the checkpoint in it. The rule
+# refuses it in the same way.
+fake_routed_no_checkpoint(
+    name = "routed_no_checkpoint",
+)
+
+vivado_report(
+    name = "report_routed_no_checkpoint",
+    outs = ["routed_no_checkpoint.rpt"],
+    checkpoint = ":routed_no_checkpoint",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+no_checkpoint_test(
+    name = "routed_no_checkpoint_test",
+    target_under_test = ":report_routed_no_checkpoint",
+)
+
+# What the old `vivado_place_and_route` gives: a bitstream, and neither of
+# the two providers that have a checkpoint. `checkpoint` does not take it.
+fake_bitstream(
+    name = "bitstream_only",
+    bit = "design.dcp",
+)
+
+vivado_report(
+    name = "report_bitstream_only",
+    outs = ["bitstream_only.rpt"],
+    checkpoint = ":bitstream_only",
+    tags = ["manual"],
+    tcl = "plain.tcl",
+)
+
+no_provider_test(
+    name = "no_provider_test",
+    target_under_test = ":report_bitstream_only",
 )
 
 # A brace in a file name would end the TCL word early. The rule refuses it.

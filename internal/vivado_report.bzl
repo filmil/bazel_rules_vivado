@@ -34,13 +34,14 @@ def _vivado_report_impl(ctx):
 
     # A place and route gives the checkpoint of the routed design, and a
     # synthesis the one of the synthesized design. `vivado_synthesis` has
-    # the provider of a synthesis too, but writes no checkpoint.
+    # the provider of a synthesis too, but writes no checkpoint. A provider
+    # may be made without its field, so both are read with a default.
     if VivadoPnrProvider in ctx.attr.checkpoint:
-        dcp_file = ctx.attr.checkpoint[VivadoPnrProvider].pnr_dcp_file
+        dcp_file = getattr(ctx.attr.checkpoint[VivadoPnrProvider], "pnr_dcp_file", None)
     else:
         dcp_file = getattr(ctx.attr.checkpoint[VivadoSynthProvider], "synth_dcp_file", None)
     if not dcp_file:
-        fail("{} has no synthesis checkpoint: `checkpoint` takes a `vivado_synthesis2` or a `vivado_place_and_route2` target".format(ctx.attr.checkpoint.label))
+        fail("{} has no checkpoint: `checkpoint` takes a `vivado_synthesis2` or a `vivado_place_and_route2` target".format(ctx.attr.checkpoint.label))
     script_file = ctx.file.tcl
     xdc_files = ctx.files.xdcs
     data_files = ctx.files.data
@@ -160,9 +161,10 @@ synthesis wrote, reads `xdcs` if any, and sources `tcl`. A change of the
 script runs this action again, and the synthesis stays cached.
 
 `checkpoint` may be a `vivado_place_and_route2` target as well. The script
-then finds the routed design, as it was after `post_route_design`, and can
-report what is known only after routing, such as the timing with the real
-net delays. The place and route stays cached in the same way.
+then finds the routed design, as it was after the commands in the
+`post_route_design` attribute of that target, and can report what is known
+only after routing, such as the timing with the real net delays. The place
+and route stays cached in the same way.
 
 ```python
 # fpga/timing/BUILD.bazel
@@ -202,7 +204,9 @@ The checkpoint has the constraints that the synthesis applied, such as
 the clocks, and the one of a place and route has the `xdcs` of that step
 too. `xdcs` is for constraints that the checkpoint lacks. A file that is
 in the checkpoint and is listed here again is read a second time, and
-Vivado then defines its clocks again.
+Vivado then defines its clocks again. The constraints of `xdcs` are for
+the reports alone: the rule runs no placement and no routing after them,
+and the checkpoint is not written.
 
 Besides `outs`, the target has the log of the run, `<name>.log`. The
 output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
