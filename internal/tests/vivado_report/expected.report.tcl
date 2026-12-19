@@ -6,7 +6,7 @@
 open_checkpoint {internal/tests/vivado_report/design.dcp}
 
 # Step 2: Add constraints files, if any. The checkpoint has those of the
-# synthesis already.
+# step that wrote it already, and of the steps before.
 # Ordering is important here, too.
 read_xdc {internal/tests/vivado_report/extra.xdc}
 # end: constraints files

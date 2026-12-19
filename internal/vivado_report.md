@@ -12,7 +12,7 @@ load("@rules_vivado//internal:vivado_report.bzl", "vivado_report")
 vivado_report(<a href="#vivado_report-name">name</a>, <a href="#vivado_report-data">data</a>, <a href="#vivado_report-outs">outs</a>, <a href="#vivado_report-checkpoint">checkpoint</a>, <a href="#vivado_report-env">env</a>, <a href="#vivado_report-mount">mount</a>, <a href="#vivado_report-tcl">tcl</a>, <a href="#vivado_report-xdcs">xdcs</a>)
 </pre>
 
-Runs a TCL report script on the checkpoint of a synthesis.
+Runs a TCL report script on the checkpoint of a synthesis, or of a place and route.
 
 The standard reports of `vivado_synthesis2` answer some questions. For any
 other one, such as the worst paths through a given net, the only hook is
@@ -20,6 +20,11 @@ other one, such as the worst paths through a given net, the only hook is
 This rule is an action of its own: it opens the checkpoint that the
 synthesis wrote, reads `xdcs` if any, and sources `tcl`. A change of the
 script runs this action again, and the synthesis stays cached.
+
+`checkpoint` may be a `vivado_place_and_route2` target as well. The script
+then finds the routed design, as it was after `post_route_design`, and can
+report what is known only after routing, such as the timing with the real
+net delays. The place and route stays cached in the same way.
 
 ```python
 # fpga/timing/BUILD.bazel
@@ -56,8 +61,9 @@ the files of `outs`; the script may change the directory. The checkpoint
 is read and never written.
 
 The checkpoint has the constraints that the synthesis applied, such as
-the clocks. `xdcs` is for constraints that the checkpoint lacks. A file
-of the synthesis that is listed here again is read a second time, and
+the clocks, and the one of a place and route has the `xdcs` of that step
+too. `xdcs` is for constraints that the checkpoint lacks. A file that is
+in the checkpoint and is listed here again is read a second time, and
 Vivado then defines its clocks again.
 
 Besides `outs`, the target has the log of the run, `<name>.log`. The
@@ -71,10 +77,10 @@ output group `tcl` has the script that Vivado runs, `<name>.report.tcl`.
 | <a id="vivado_report-name"></a>name |  A unique name for this target.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
 | <a id="vivado_report-data"></a>data |  Other files that the script reads, such as a TCL file that it sources. The script finds the path of each in the TCL array `report_data`, by its path in the workspace   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
 | <a id="vivado_report-outs"></a>outs |  The files that the script writes. The script finds the path of each in the TCL array `report_out`, by the name given here   | List of labels; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | required |  |
-| <a id="vivado_report-checkpoint"></a>checkpoint |  The `vivado_synthesis2` target whose checkpoint is opened   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
+| <a id="vivado_report-checkpoint"></a>checkpoint |  The `vivado_synthesis2` or `vivado_place_and_route2` target whose checkpoint is opened   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
 | <a id="vivado_report-env"></a>env |  A dictionary of env variables to define for the run.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
 | <a id="vivado_report-mount"></a>mount |  A dictionary of mounts to define for the run.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
 | <a id="vivado_report-tcl"></a>tcl |  The TCL report script, sourced after the checkpoint is open and `xdcs` are read   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
-| <a id="vivado_report-xdcs"></a>xdcs |  Constraint files that the checkpoint lacks, read in this order after the checkpoint is open. The checkpoint has the constraints of the synthesis already; do not list those again   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
+| <a id="vivado_report-xdcs"></a>xdcs |  Constraint files that the checkpoint lacks, read in this order after the checkpoint is open. The checkpoint has the constraints of the step that wrote it, and of the steps before; do not list those again   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
 
 

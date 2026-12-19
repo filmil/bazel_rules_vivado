@@ -90,7 +90,7 @@ it in `data`; the rule copies it into the IP's own directory before the
 configuration is set, which is where such an IP reads it from.
 
 
-## Reports on a synthesis checkpoint
+## Reports on a checkpoint
 
 `vivado_report` runs a TCL script of yours on the checkpoint that a
 `vivado_synthesis2` target wrote, and keeps the files the script writes:
@@ -135,3 +135,33 @@ is only for constraints that it lacks.
 The build fails if the script fails, or ends without one of the files of
 `outs`. `//ip/generics:timing` in the integration workspace is this
 example.
+
+`checkpoint` takes a `vivado_place_and_route2` target too. The script then
+finds the routed design, and reports what is known only after routing:
+
+```python
+vivado_place_and_route2(
+    name = "pnr",
+    synthesis = ":synth",
+)
+
+vivado_report(
+    name = "timing_routed",
+    outs = [
+        "route_status.rpt",
+        "timing_routed_summary.rpt",
+    ],
+    checkpoint = ":pnr",
+    tcl = "timing_routed.tcl",
+)
+```
+
+```tcl
+# timing_routed.tcl
+report_route_status -file $::report_out(route_status.rpt)
+report_timing_summary -file $::report_out(timing_routed_summary.rpt)
+```
+
+A change of `timing_routed.tcl` runs Vivado for these reports only, and
+the place and route comes from the cache. `//ip/generics:timing_routed`
+in the integration workspace is this example.

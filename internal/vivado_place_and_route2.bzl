@@ -10,6 +10,7 @@ load(
 load(
     "//internal:providers.bzl",
     "VivadoBitstreamProvider",
+    "VivadoPnrProvider",
     "VivadoSynthProvider",
 )
 
@@ -20,7 +21,8 @@ def _vivado_place_and_route2_impl(ctx):
       ctx: The rule context.
 
     Returns:
-      A list of providers, including DefaultInfo and VivadoBitstreamProvider.
+      A list of providers, including DefaultInfo, VivadoBitstreamProvider
+      and VivadoPnrProvider.
     """
     config = _vivado_config(ctx)
     args = ctx.actions.args()
@@ -160,6 +162,10 @@ def _vivado_place_and_route2_impl(ctx):
         VivadoBitstreamProvider(
             bitstream = bit_file,
             probes = probes_file,
+        ),
+        # For `vivado_report`: the checkpoint of the routed design.
+        VivadoPnrProvider(
+            pnr_dcp_file = output_dcp_file,
         ),
     ]
 
