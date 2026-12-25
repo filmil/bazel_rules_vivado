@@ -369,7 +369,8 @@ func TestPnrTemplateBitstreamFailure(t *testing.T) {
 
 // The synthesis template gives each define to synth_design as a
 // -verilog_define, quoted for Tcl, and each generic as a -generic.
-// synth_design has no -parameter option.
+// synth_design reads the value of -verilog_define as a Tcl list, so each
+// define is a list of one element: else it is split at its spaces.
 func TestSynthTemplateDefines(t *testing.T) {
 	tpl := filepath.Join(os.Getenv("TEST_SRCDIR"), "_main", "build", "vivado", "synth_batch.tcl.template")
 	if _, err := os.Stat(tpl); err != nil {
@@ -396,9 +397,9 @@ func TestSynthTemplateDefines(t *testing.T) {
 			want: []string{
 				`synth_design -top top -part part  \`,
 				`  -generic   WIDTH=8   \`,
-				`  -verilog_define FPGA_XILINX=1  \`,
-				`  -verilog_define SUM=a\ \ +\ b\[0\]  \`,
-				`  -verilog_define EMPTY=  -flatten_hierarchy none`,
+				`  -verilog_define [list FPGA_XILINX=1]  \`,
+				`  -verilog_define [list SUM=a\ \ +\ b\[0\]]  \`,
+				`  -verilog_define [list EMPTY=]  -flatten_hierarchy none`,
 			},
 		},
 	}

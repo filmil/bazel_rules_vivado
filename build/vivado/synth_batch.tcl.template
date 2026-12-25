@@ -74,7 +74,7 @@ read_xdc {{"{"}} {{- . -}} {{"}"}}
 # Set the top-level entity/module and target part
 synth_design -top {{ .Top }} -part {{ .Part }} {{range .VHDLGenerics }} \
   -generic   {{.}} {{end}} {{range .VerilogProperties }} \
-  -verilog_define {{tclword .}} {{end}} {{ .SynthDesignOptions }}
+  -verilog_define [list {{tclword .}}] {{end}} {{ .SynthDesignOptions }}
 
 {{- range .PostSynthDesign}}
 {{ . }}
