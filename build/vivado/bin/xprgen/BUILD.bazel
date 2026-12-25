@@ -19,6 +19,9 @@ go_binary(
 go_test(
     name = "xprgen_test",
     srcs = ["main_test.go"],
-    data = ["//build/vivado:pnr_batch_tcl_template"],
+    data = [
+        "//build/vivado:pnr_batch_tcl_template",
+        "//build/vivado:synth_batch_tcl_template",
+    ],
     embed = [":xprgen_lib"],
 )
