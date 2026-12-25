@@ -1,8 +1,9 @@
 // hdlnorm writes a copy of an HDL or XDC file without the parts that do not
 // change the design: ordinary comments, empty lines and extra whitespace.
 //
-// vivado_synthesis2 and vivado_place_and_route2 give Vivado these copies
-// instead of the sources. An edit that changes only comments or layout then
+// With normalize_sources = True, vivado_synthesis2 and
+// vivado_place_and_route2 give Vivado these copies instead of the sources.
+// An edit that changes only comments or layout then
 // produces the same copy as before, so Bazel finds the Vivado action's
 // inputs unchanged and takes its result from the cache.
 //
@@ -19,6 +20,9 @@
 //     included, except for comments inside brackets.
 //
 // CRLF line ends become LF first.
+//
+// An HDL file with a protected (encrypted) block is copied unchanged: the
+// encrypted text may contain the characters that start a comment.
 //
 // A comment whose text starts with synthesis, synopsys, pragma,
 // translate_off, translate_on, rtl_synthesis or yosys changes what
@@ -39,6 +43,10 @@ import (
 
 // pragma matches the start of a comment that affects synthesis.
 var pragma = regexp.MustCompile(`(?i)^\s*(synthesis|synopsys|pragma|translate_off|translate_on|rtl_synthesis|yosys)\b`)
+
+// protected matches the directive of a protected block (IEEE 1735), in its
+// Verilog and VHDL forms and as a pragma comment.
+var protected = regexp.MustCompile("(?im)^[ \\t]*(`(pragma[ \\t]+)?|(//|--)[ \\t]*pragma[ \\t]+)protect\\b")
 
 // keepNewline stands for a newline inside a kept token, such as a
 // multi-line pragma comment, while lines are cleaned up.
@@ -89,6 +97,9 @@ func Normalize(text string, lang Language) string {
 		// The placeholder would be ambiguous; leave the file as it is.
 		return text
 	}
+	if lang != XDC && protected.MatchString(text) {
+		return text
+	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if lang == XDC {
 		return normalizeXDC(text)
@@ -108,6 +119,8 @@ func lexHDL(text string, lang Language) string {
 	// directive tells whether the current line holds a Verilog compiler
 	// directive, or is a continued line of one.
 	directive := false
+	// before is what a VHDL tick would follow.
+	var before tickContext
 	n := len(text)
 	for i := 0; i < n; {
 		c := text[i]
@@ -117,6 +130,7 @@ func lexHDL(text string, lang Language) string {
 			s := out.String()
 			directive = directive && strings.HasSuffix(s, "\\")
 			out.WriteByte('\n')
+			before.gap()
 			i++
 		case lang == Verilog && strings.HasPrefix(rest, "`\""):
 			// A SystemVerilog macro string, `"...`", in which `\`" is a
@@ -131,6 +145,7 @@ func lexHDL(text string, lang Language) string {
 		case c == '"':
 			j := scanString(text, i, lang)
 			out.WriteString(verbatim(text[i:j]))
+			before.other()
 			i = j
 		case lang == Verilog && c == '\\' && (i+1 == n || text[i+1] == '\n'):
 			// A backslash at the end of a line continues a macro.
@@ -139,13 +154,17 @@ func lexHDL(text string, lang Language) string {
 		case lang == Verilog && c == '\\':
 			// An escaped identifier runs to the next whitespace, which ends
 			// it. The space is always written, so that the identifier ends
-			// the same way whatever follows it.
+			// the same way whatever follows it. In a directive, a backslash
+			// just before the newline may continue the line instead, so
+			// that text is kept as it is.
 			j := i + 1
 			for j < n && !isSpace(text[j]) {
 				j++
 			}
 			out.WriteString(text[i:j])
-			out.WriteByte(' ')
+			if !(directive && text[j-1] == '\\' && j < n && text[j] == '\n') {
+				out.WriteByte(' ')
+			}
 			i = j
 		case lang == VHDL && c == '\\':
 			// An extended identifier runs to the next unpaired backslash.
@@ -162,10 +181,12 @@ func lexHDL(text string, lang Language) string {
 				j++
 			}
 			out.WriteString(text[i:j])
+			before.name()
 			i = j
-		case lang == VHDL && c == '\'' && i+2 < n && text[i+2] == '\'' && !afterName(out.String()):
+		case lang == VHDL && c == '\'' && i+2 < n && text[i+2] == '\'' && !before.isName():
 			// A character literal, such as '1' or '-'.
 			out.WriteString(text[i : i+3])
+			before.other()
 			i += 3
 		case (lang == Verilog && strings.HasPrefix(rest, "//")) ||
 			(lang == VHDL && strings.HasPrefix(rest, "--")):
@@ -173,6 +194,7 @@ func lexHDL(text string, lang Language) string {
 			if j < 0 {
 				j = len(rest)
 			}
+			before.gap()
 			if pragma.MatchString(rest[2:j]) {
 				out.WriteString(rest[:j])
 			}
@@ -184,6 +206,7 @@ func lexHDL(text string, lang Language) string {
 				end = j + 4
 			}
 			comment := rest[:end]
+			before.gap()
 			switch {
 			case pragma.MatchString(comment[2:]):
 				out.WriteString(verbatim(comment))
@@ -199,9 +222,11 @@ func lexHDL(text string, lang Language) string {
 			for i < n && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r') {
 				i++
 			}
+			before.gap()
 			space()
 		default:
 			out.WriteByte(c)
+			before.char(c)
 			i++
 		}
 	}
@@ -239,117 +264,61 @@ func endsLine(comment string) bool {
 }
 
 // vhdlReserved holds the VHDL reserved words. A tick after one of them
-// starts a character literal, as in `when '1'`, not an attribute.
+// starts a character literal, as in `when '1'`, not an attribute. Words that
+// are reserved only in VHDL-2008's PSL part or in VHDL-2019 are left out:
+// they are legal names in earlier revisions, and none of them can stand
+// just before a character literal.
 var vhdlReserved = map[string]bool{}
 
 func init() {
 	for _, w := range strings.Fields(`abs access after alias all and architecture
-		array assert assume attribute begin block body buffer bus case component
-		configuration constant context cover default disconnect downto else
-		elsif end entity exit fairness file for force function generate generic
-		group guarded if impure in inertial inout is label library linkage
-		literal loop map mod nand new next nor not null of on open or others out
-		package parameter port postponed private procedure process property
-		protected pure range record register reject release rem report restrict
-		return rol ror select sequence severity shared signal sla sll sra srl
-		strong subtype then to transport type unaffected units until use
-		variable view vmode vprop vunit wait when while with xnor xor`) {
+		array assert attribute begin block body buffer bus case component
+		configuration constant disconnect downto else elsif end entity exit
+		file for force function generate generic group guarded if impure in
+		inertial inout is label library linkage literal loop map mod nand new
+		next nor not null of on open or others out package port postponed
+		procedure process pure range record register reject rem report return
+		rol ror select severity shared signal sla sll sra srl subtype then to
+		transport type unaffected units until use variable wait when while
+		with xnor xor`) {
 		vhdlReserved[w] = true
 	}
 }
 
-// afterName tells whether a tick written next, after the text written so
-// far, follows a name or a closing bracket, perhaps after whitespace, which
-// makes it an attribute or qualification tick. A reserved word is not a
-// name. Only the last four lines of the written text that hold more than
-// whitespace are read, with their kept comments removed, so a word inside
-// a comment does not count.
-func afterName(written string) bool {
-	start := len(written)
-	for lines := 0; start > 0 && lines < 4; start-- {
-		if written[start-1] == '\n' && strings.TrimSpace(lineAt(written, start)) != "" {
-			lines++
-		}
-	}
-	tail := withoutVHDLComments(written[start:])
-	k := len(tail)
-	for k > 0 && isSpace(tail[k-1]) {
-		k--
-	}
-	if k == 0 {
-		return false
-	}
-	switch p := tail[k-1]; {
-	case p == ')' || p == ']' || p == '\\':
-		// A closing bracket, or the end of an extended identifier.
-		return true
-	case !isWordByte(p):
-		return false
-	}
-	w := k
-	for w > 0 && isWordByte(tail[w-1]) {
-		w--
-	}
-	return !vhdlReserved[strings.ToLower(tail[w:k])]
+// tickContext follows the VHDL tokens, without whitespace and comments, to
+// tell what a tick would follow.
+type tickContext struct {
+	word   string // the word that was read last, if that was the last token
+	inWord bool   // the next character may continue the word
+	closed bool   // the last token was a closing bracket or an extended identifier
 }
 
-// lineAt returns the line of text that starts at i.
-func lineAt(text string, i int) string {
-	if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
-		return text[i : i+j]
+// char records a character outside strings, literals and comments.
+func (t *tickContext) char(c byte) {
+	if !isWordByte(c) {
+		*t = tickContext{closed: c == ')' || c == ']'}
+		return
 	}
-	return text[i:]
+	if !t.inWord {
+		*t = tickContext{inWord: true}
+	}
+	t.word += string(c)
 }
 
-// withoutVHDLComments returns VHDL text, whole lines of it, with its
-// comments replaced by a space. Strings, character literals and extended
-// identifiers are kept. Kept multi-line comments have no newlines in the
-// written text, so each line can be read on its own.
-func withoutVHDLComments(text string) string {
-	var out strings.Builder
-	n := len(text)
-	for i := 0; i < n; {
-		c := text[i]
-		switch {
-		case c == '"' || c == '\\':
-			// A string, or an extended identifier: to the matching close.
-			j := i + 1
-			for j < n && text[j] != '\n' {
-				if text[j] == c {
-					if j+1 < n && text[j+1] == c {
-						j += 2
-						continue
-					}
-					j++
-					break
-				}
-				j++
-			}
-			out.WriteString(text[i:j])
-			i = j
-		case c == '\'' && i+2 < n && text[i+2] == '\'' && !tickAfterName(out.String()):
-			// A character literal; a tick after a name is not one.
-			out.WriteString(text[i : i+3])
-			i += 3
-		case strings.HasPrefix(text[i:], "--"):
-			for i < n && text[i] != '\n' {
-				i++
-			}
-			out.WriteByte(' ')
-		case strings.HasPrefix(text[i:], "/*"):
-			j := strings.Index(text[i+2:], "*/")
-			if j < 0 {
-				i = n
-			} else {
-				i += j + 4
-			}
-			out.WriteByte(' ')
-		default:
-			out.WriteByte(c)
-			i++
-		}
-	}
-	return out.String()
+// name records an extended identifier.
+func (t *tickContext) name() { *t = tickContext{closed: true} }
+
+// other records a string or a character literal.
+func (t *tickContext) other() { *t = tickContext{} }
+
+// gap records whitespace or a comment, which ends a word but is not a token.
+func (t *tickContext) gap() { t.inWord = false }
+
+// isName tells whether the last token was a name or a closing bracket, which
+// makes a tick after it an attribute or qualification tick. A reserved word
+// is not a name.
+func (t *tickContext) isName() bool {
+	return t.closed || (t.word != "" && !vhdlReserved[strings.ToLower(t.word)])
 }
 
 // verilogDirectives are the compiler directives of Verilog and
@@ -394,31 +363,6 @@ func scanMacroString(text string, i int) int {
 		}
 	}
 	return j
-}
-
-// tickAfterName tells whether a tick after text follows a name or a
-// closing bracket on the same line, which makes it an attribute or
-// qualification tick.
-func tickAfterName(text string) bool {
-	k := len(text)
-	for k > 0 && (text[k-1] == ' ' || text[k-1] == '\t') {
-		k--
-	}
-	if k == 0 {
-		return false
-	}
-	p := text[k-1]
-	if p == ')' || p == ']' || p == '\\' {
-		return true
-	}
-	if !isWordByte(p) {
-		return false
-	}
-	w := k
-	for w > 0 && isWordByte(text[w-1]) {
-		w--
-	}
-	return !vhdlReserved[strings.ToLower(text[w:k])]
 }
 
 func isWordByte(c byte) bool {
