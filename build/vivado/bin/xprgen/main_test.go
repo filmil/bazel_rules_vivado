@@ -366,3 +366,65 @@ func TestPnrTemplateBitstreamFailure(t *testing.T) {
 		})
 	}
 }
+
+// The synthesis template gives each define to synth_design as a
+// -verilog_define, in braces so that Tcl leaves the value as written, and each
+// generic as a -generic. synth_design has no -parameter option.
+func TestSynthTemplateDefines(t *testing.T) {
+	tpl := filepath.Join(os.Getenv("TEST_SRCDIR"), "_main", "build", "vivado", "synth_batch.tcl.template")
+	if _, err := os.Stat(tpl); err != nil {
+		t.Fatalf("template not in runfiles: %v", err)
+	}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "none",
+			want: "synth_design -top top -part part",
+		},
+		{
+			name: "defines and generics",
+			args: []string{
+				"--define", "FPGA_XILINX=1",
+				"--define", "SUM=a + b[0]",
+				"--define", "EMPTY=",
+				"--generic", "WIDTH=8",
+			},
+			want: "synth_design -top top -part part -generic WIDTH=8" +
+				" -verilog_define {FPGA_XILINX=1}" +
+				" -verilog_define {SUM=a + b[0]}" +
+				" -verilog_define {EMPTY=}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "synth.tcl")
+			args := append([]string{
+				"xprgen",
+				"--custom-template", tpl,
+				"--custom-filename", out,
+				"--top-name", "top",
+				"--part", "part",
+			}, tt.args...)
+			if err := runCLI(args, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+				t.Fatalf("runCLI: %v", err)
+			}
+			b, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Join continued lines, then compare the command word by word.
+			var got string
+			for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
+				if strings.HasPrefix(line, "synth_design ") {
+					got = strings.Join(strings.Fields(line), " ")
+				}
+			}
+			if got != tt.want {
+				t.Errorf("synth_design command:\n got %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
