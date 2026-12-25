@@ -21,12 +21,14 @@ vivado_synthesis2(
         "top.v",
     ],
     data = [":data"],
+    normalize_sources = True,
     part = "xc7a200tfbg484-2",
     tags = ["manual"],
     top = "top",
     xdcs = [":xdcs"],
 )
 
+# The default, without normalize_sources.
 vivado_synthesis2(
     name = "synth_off",
     srcs = [
@@ -34,7 +36,6 @@ vivado_synthesis2(
         "top.v",
     ],
     data = [":data"],
-    normalize_sources = False,
     part = "xc7a200tfbg484-2",
     tags = ["manual"],
     top = "top",
@@ -58,6 +59,7 @@ filegroup(
 
 vivado_place_and_route2(
     name = "pnr_on",
+    normalize_sources = True,
     synthesis = ":synth_on",
     tags = ["manual"],
     xdcs = [":pnr_xdcs"],

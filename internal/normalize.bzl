@@ -1,10 +1,10 @@
 """Comment-free copies of HDL and constraint files, for cache hits.
 
-vivado_synthesis2 and vivado_place_and_route2 give Vivado these copies,
-made by //build/vivado/bin/hdlnorm, instead of the sources. An edit that
-changes only comments or layout leaves the copies unchanged, so Bazel
-finds the Vivado action's inputs unchanged and takes its result from the
-cache.
+With `normalize_sources = True`, vivado_synthesis2 and
+vivado_place_and_route2 give Vivado these copies, made by
+//build/vivado/bin/hdlnorm, instead of the sources. An edit that changes
+only comments or layout leaves the copies unchanged, so Bazel finds the
+Vivado action's inputs unchanged and takes its result from the cache.
 """
 
 # The extensions hdlnorm understands. Any other file is used as it is.
@@ -12,8 +12,8 @@ _NORMALIZED_EXTENSIONS = ["v", "vh", "sv", "svh", "vhd", "vhdl", "xdc", "tcl"]
 
 _COMMON_DOC = """Give Vivado comment-free copies of the {what}.
 
-On by default. Each {each} first goes through a small tool that removes
-ordinary comments, empty lines and extra whitespace, and Vivado reads its
+Off by default. When `True`, each {each} first goes
+through a small tool that removes ordinary comments, empty lines and extra whitespace, and Vivado reads its
 output. An edit that changes only those leaves this action's inputs
 unchanged, and Bazel takes the result from the cache instead of running
 Vivado again.
@@ -24,9 +24,9 @@ mirrors the source tree.
 Line numbers and file names change, so Vivado's messages{macros} give
 those of the copy. A Tcl `source` command, in a constraint file or a
 hook, that names another constraint file by its path from the workspace
-root does not find it, because only the copy is an input. Set this to
-`False` to give Vivado the files as they are, for example in that case,
-or to read Vivado's messages against the original lines.
+root does not find it, because only the copy is an input. Leave this
+`False` in that case, or to read Vivado's messages against the original
+lines.
 """
 
 _HDLNORM = attr.label(
@@ -39,7 +39,7 @@ _HDLNORM = attr.label(
 # The attributes of vivado_synthesis2 for normalized sources.
 NORMALIZE_ATTRS = {
     "normalize_sources": attr.bool(
-        default = True,
+        default = False,
         doc = _COMMON_DOC.format(
             what = "HDL and constraint files",
             each = "Verilog, SystemVerilog, VHDL, XDC and Tcl file of `srcs`, `hdrs`,\n`deps` and `xdcs`",
@@ -62,7 +62,7 @@ a path from the workspace root resolve.
 # The attributes of vivado_place_and_route2 for normalized constraints.
 NORMALIZE_XDC_ATTRS = {
     "normalize_sources": attr.bool(
-        default = True,
+        default = False,
         doc = _COMMON_DOC.format(
             what = "constraint files",
             each = "XDC and Tcl file of `xdcs`",
