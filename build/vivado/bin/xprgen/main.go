@@ -235,7 +235,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("read template %s: %w", customTemplateFileName, err)
 		}
 		s := string(b)
-		customTemplate = template.Must(template.New("custom").Parse(s))
+		customTemplate = template.Must(template.New("custom").Funcs(template.FuncMap{"tclword": tclWord}).Parse(s))
 	}
 
 	// Build the data model.
@@ -317,6 +317,33 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	return nil
+}
+
+// tclWord quotes s so that Tcl reads it back as one word with the same text.
+// Braces would not do: a brace without its pair, or a backslash at the end,
+// breaks them.
+func tclWord(s string) string {
+	if s == "" {
+		return "{}"
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+			continue
+		case '\r':
+			b.WriteString(`\r`)
+			continue
+		case '\t':
+			b.WriteString(`\t`)
+			continue
+		case ' ', '"', '$', ';', '[', ']', '\\', '{', '}', '#':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func runCLI(osArgs []string, stdout, stderr io.Writer) error {

@@ -368,8 +368,8 @@ func TestPnrTemplateBitstreamFailure(t *testing.T) {
 }
 
 // The synthesis template gives each define to synth_design as a
-// -verilog_define, in braces so that Tcl leaves the value as written, and each
-// generic as a -generic. synth_design has no -parameter option.
+// -verilog_define, quoted for Tcl, and each generic as a -generic.
+// synth_design has no -parameter option.
 func TestSynthTemplateDefines(t *testing.T) {
 	tpl := filepath.Join(os.Getenv("TEST_SRCDIR"), "_main", "build", "vivado", "synth_batch.tcl.template")
 	if _, err := os.Stat(tpl); err != nil {
@@ -378,24 +378,28 @@ func TestSynthTemplateDefines(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
-		want string
+		want []string
 	}{
 		{
 			name: "none",
-			want: "synth_design -top top -part part",
+			want: []string{"synth_design -top top -part part"},
 		},
 		{
-			name: "defines and generics",
+			name: "defines, generics and options",
 			args: []string{
 				"--define", "FPGA_XILINX=1",
-				"--define", "SUM=a + b[0]",
+				"--define", "SUM=a  + b[0]",
 				"--define", "EMPTY=",
 				"--generic", "WIDTH=8",
+				"--synth-design-options", "-flatten_hierarchy none",
 			},
-			want: "synth_design -top top -part part -generic WIDTH=8" +
-				" -verilog_define {FPGA_XILINX=1}" +
-				" -verilog_define {SUM=a + b[0]}" +
-				" -verilog_define {EMPTY=}",
+			want: []string{
+				`synth_design -top top -part part  \`,
+				`  -generic   WIDTH=8   \`,
+				`  -verilog_define FPGA_XILINX=1  \`,
+				`  -verilog_define SUM=a\ \ +\ b\[0\]  \`,
+				`  -verilog_define EMPTY=  -flatten_hierarchy none`,
+			},
 		},
 	}
 	for _, tt := range tests {
@@ -415,16 +419,38 @@ func TestSynthTemplateDefines(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Join continued lines, then compare the command word by word.
-			var got string
-			for _, line := range strings.Split(strings.ReplaceAll(string(b), "\\\n", " "), "\n") {
-				if strings.HasPrefix(line, "synth_design ") {
-					got = strings.Join(strings.Fields(line), " ")
+			// The lines of every synth_design command in the script.
+			var got []string
+			inside := false
+			for _, line := range strings.Split(string(b), "\n") {
+				if inside || strings.HasPrefix(line, "synth_design ") {
+					got = append(got, strings.TrimRight(line, " "))
+					inside = strings.HasSuffix(line, `\`)
 				}
 			}
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("synth_design command:\n got %q\nwant %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTclWord(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", "{}"},
+		{"A=1", "A=1"},
+		{"A=", "A="},
+		{"A", "A"},
+		{`S="a b"`, `S=\"a\ b\"`},
+		{"OPEN={", `OPEN=\{`},
+		{"CLOSE=}; exit", `CLOSE=\}\;\ exit`},
+		{`END=\`, `END=\\`},
+		{"V=$x[y]", `V=\$x\[y\]`},
+		{"N=a\n\tb", `N=a\n\tb`},
+	}
+	for _, tt := range tests {
+		if got := tclWord(tt.in); got != tt.want {
+			t.Errorf("tclWord(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }
