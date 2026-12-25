@@ -2,7 +2,7 @@
 # Vivado: the targets are tagged manual and only analysed.
 load("//internal:vivado_place_and_route2.bzl", "vivado_place_and_route2")
 load("//internal:vivado_synthesis2.bzl", "vivado_synthesis2")
-load(":normalize_test.bzl", "off_test", "on_test", "pnr_test")
+load(":normalize_test.bzl", "include_dirs_test", "off_test", "on_test", "pnr_off_test", "pnr_test")
 
 filegroup(
     name = "data",
@@ -68,4 +68,35 @@ vivado_place_and_route2(
 pnr_test(
     name = "pnr_test",
     target_under_test = ":pnr_on",
+)
+
+# The default, without normalize_sources.
+vivado_place_and_route2(
+    name = "pnr_off",
+    synthesis = ":synth_off",
+    tags = ["manual"],
+    xdcs = [":pnr_xdcs"],
+)
+
+pnr_off_test(
+    name = "pnr_off_test",
+    target_under_test = ":pnr_off",
+)
+
+vivado_synthesis2(
+    name = "synth_include_dirs",
+    srcs = ["top.v"],
+    include_dirs = [
+        "/mount/inc",
+        "inc",
+    ],
+    normalize_sources = True,
+    part = "xc7a200tfbg484-2",
+    tags = ["manual"],
+    top = "top",
+)
+
+include_dirs_test(
+    name = "include_dirs_test",
+    target_under_test = ":synth_include_dirs",
 )

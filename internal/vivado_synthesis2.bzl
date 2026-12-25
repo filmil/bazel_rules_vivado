@@ -99,13 +99,18 @@ def _vivado_synthesis2_impl(ctx):
     xdcs_paths = [f.path for f in xdcs_files]
 
     # Prepare include dirs. The copies mirror the source tree, so each include
-    # directory is looked up in the copies first.
+    # directory is looked up in the copies just before the directory itself.
+    # The order of the directories stays as given.
     include_dirs = ctx.attr.include_dirs  # list(string)
     if ctx.attr.normalize_sources:
         tree = _normalized_tree_path(ctx)
         # An absolute directory, such as one under a mount, is not mirrored.
-        mirrored = ["{}/{}".format(tree, d) for d in include_dirs if not d.startswith("/")]
-        include_dirs = mirrored + [tree] + include_dirs
+        both = []
+        for d in include_dirs:
+            if not d.startswith("/"):
+                both.append("{}/{}".format(tree, d))
+            both.append(d)
+        include_dirs = both + [tree]
 
     # Handle output files
     dcp_file = ctx.actions.declare_file("{}.dcp".format(name))

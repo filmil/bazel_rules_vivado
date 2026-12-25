@@ -58,3 +58,34 @@ def _pnr_test_impl(ctx):
     return analysistest.end(env)
 
 pnr_test = analysistest.make(_pnr_test_impl)
+
+def _pnr_off_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, 0, len(_actions(env, "HdlNorm")), "no copies expected")
+    asserts.equals(env, 0, len(_actions(env, "Symlink")), "no links expected")
+    pnr = _actions(env, "VPNR2")
+    asserts.equals(env, 1, len(pnr), "expected one VPNR2 action")
+    if pnr:
+        inputs = _paths(pnr[0])
+        asserts.true(env, "internal/tests/normalize/pnr.xdc" in inputs, "pnr.xdc is not an input")
+    return analysistest.end(env)
+
+pnr_off_test = analysistest.make(_pnr_off_test_impl)
+
+def _include_dirs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    gen = _actions(env, "XPRGEN")
+    asserts.equals(env, 1, len(gen), "expected one XPRGEN action")
+    if gen:
+        argv = gen[0].argv
+        dirs = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--include-dir"]
+        asserts.equals(env, 4, len(dirs), "unexpected include directories: %s" % dirs)
+        if len(dirs) == 4:
+            # The copies come just before their directory, in the given
+            # order, and the root of the copies comes last.
+            tree = dirs[3]
+            asserts.true(env, tree.endswith("/synth_include_dirs_normalized"), "last is %s" % tree)
+            asserts.equals(env, ["/mount/inc", tree + "/inc", "inc"], dirs[:3])
+    return analysistest.end(env)
+
+include_dirs_test = analysistest.make(_include_dirs_test_impl)

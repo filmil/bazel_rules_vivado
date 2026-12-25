@@ -288,3 +288,44 @@ func TestRound4(t *testing.T) {
 	// An empty line after a continued macro ends it, and is kept.
 	is(t, Verilog, "`define M a \\\n\nwire w;\n", "`define M a \\\n\nwire w;\n")
 }
+
+func TestVHDLTickContext(t *testing.T) {
+	for _, src := range []string{
+		// A newline between an earlier type mark and its tick.
+		"y <= std_logic\n'('\"') & -- synthesis foo\n'\"' & \"a -- b\";\n",
+		// Words that are names in VHDL-93 and 2008.
+		"y <= view'('\"') & \"a -- b\";\n",
+		"y <= default'('\"') & \"a -- b\";\n",
+		// Many kept comments between a type mark and its tick.
+		"y <= std_logic\n-- pragma a\n-- pragma b\n-- pragma c\n-- pragma d\n-- pragma e\n'('\"') & \"a -- b\";\n",
+		// A quote after an operator, and after a string.
+		"y <= \"a\" & '\"' & \"b -- c\";\n",
+		"y <= a(0)'('\"') & \"a -- b\";\n",
+	} {
+		is(t, VHDL, src, src)
+	}
+}
+
+func TestProtectedFilesUnchanged(t *testing.T) {
+	for _, c := range []struct {
+		lang Language
+		src  string
+	}{
+		{Verilog, "module m; // c\r\n`pragma protect data_block\r\nab//cd/*ef==\r\n"},
+		{Verilog, "  `protect begin_protected\nab//cd==\n"},
+		{Verilog, "//pragma protect begin_protected\n//ab  cd//\n"},
+		{VHDL, "a; -- c\n`protect data_block\nab--cd/*==\n"},
+	} {
+		is(t, c.lang, c.src, c.src)
+	}
+	// The word alone does not protect a file.
+	is(t, Verilog, "wire protect; // protect it\n", "wire protect;\n")
+	is(t, VHDL, "-- protect it\na;\n", "a;\n")
+}
+
+func TestVerilogEscapedIdentifierInMacro(t *testing.T) {
+	// The backslash before the newline may continue the macro.
+	src := "`define M \\foo\\\nbar\nwire w;\n"
+	is(t, Verilog, src, src)
+	is(t, Verilog, "`define M \\foo // c\nwire w;\n", "`define M \\foo\nwire w;\n")
+}
