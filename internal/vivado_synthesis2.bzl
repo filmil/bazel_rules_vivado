@@ -278,9 +278,10 @@ vivado_synthesis2 = rule(
             allow_empty = True,
             doc = "Verilog defines, from name to value. Each one is given to " +
                   "`synth_design` as a `-verilog_define`. A value may have spaces and quotes. " +
-                  "Vivado 2025.2 itself changes two kinds of values: it drops one level of " +
-                  "backslashes, and with more than one define it breaks a string that holds " +
-                  "a brace without its pair.",
+                  "Two kinds of values gave errors in Vivado 2025.2, which had received them " +
+                  "intact: a string with a backslash, where Vivado drops one level of " +
+                  "backslashes, and the string `\"{\"`, which worked as the only define but " +
+                  "failed among several.",
         ),
         "generics": attr.string_dict(
             allow_empty = True,
