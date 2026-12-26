@@ -448,6 +448,9 @@ func TestTclWord(t *testing.T) {
 		{`END=\`, `END=\\`},
 		{"V=$x[y]", `V=\$x\[y\]`},
 		{"N=a\n\tb", `N=a\n\tb`},
+		{"R=a\rb", `R=a\rb`},
+		{"H=#(4)", `H=\#(4)`},
+		{"C={4{1'b1}}", `C=\{4\{1'b1\}\}`},
 	}
 	for _, tt := range tests {
 		if got := tclWord(tt.in); got != tt.want {
