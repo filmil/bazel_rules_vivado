@@ -24,7 +24,7 @@ has "${without_deps}" 'proggen::bitfile "" "\$\{gotopt2_bitfile\}" "\$\{gotopt2_
 	"a target without deps has no bitstream of its own"
 for script in "${with_deps}" "${without_deps}"; do
 	has "${script}" 'build/vivado/bin/proggen/bitfile\.bash' "the script sources bitfile.bash"
-	has "${script}" '^readonly _prog_runner_binary="internal/tests/program_device/daemon"$' \
+	has "${script}" '^readonly _prog_runner_binary="internal/tests/program_device/daemon\.sh"$' \
 		"a target with prog_daemon starts it"
 done
 has "${no_daemon}" '^readonly _prog_runner_binary=""$' \
