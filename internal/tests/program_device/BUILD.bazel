@@ -33,15 +33,26 @@ vivado_program_device(
     tags = ["manual"],
 )
 
+# No prog_daemon (issue #158): a board on a local cable, where Vivado
+# starts hw_server itself. Analysis must pass, and the script must start no
+# daemon.
+vivado_program_device(
+    name = "program_no_daemon",
+    tags = ["manual"],
+    deps = [":design"],
+)
+
 genrule(
     name = "scripts",
     srcs = [
         ":program",
         ":program_any",
+        ":program_no_daemon",
     ],
     outs = [
         "program.sh.txt",
         "program_any.sh.txt",
+        "program_no_daemon.sh.txt",
     ],
     cmd = """
 for f in $(locations :program); do
@@ -49,6 +60,9 @@ for f in $(locations :program); do
 done
 for f in $(locations :program_any); do
     case "$$f" in *.sh) cp "$$f" $(location program_any.sh.txt) ;; esac
+done
+for f in $(locations :program_no_daemon); do
+    case "$$f" in *.sh) cp "$$f" $(location program_no_daemon.sh.txt) ;; esac
 done
 """,
 )
@@ -59,9 +73,11 @@ sh_test(
     args = [
         "$(rootpath program.sh.txt)",
         "$(rootpath program_any.sh.txt)",
+        "$(rootpath program_no_daemon.sh.txt)",
     ],
     data = [
         "program.sh.txt",
         "program_any.sh.txt",
+        "program_no_daemon.sh.txt",
     ],
 )

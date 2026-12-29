@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The bitstream that each program script falls back on when --bitfile is
-# not given: the one its deps built, or none.
+# not given: the one its deps built, or none. And the daemon it starts:
+# prog_daemon's, or, when that is unset, none (issue #158).
 set -euo pipefail
 with_deps="$1"
 without_deps="$2"
+no_daemon="$3"
 
 failures=0
 
@@ -22,7 +24,11 @@ has "${without_deps}" 'proggen::bitfile "" "\$\{gotopt2_bitfile\}" "\$\{gotopt2_
 	"a target without deps has no bitstream of its own"
 for script in "${with_deps}" "${without_deps}"; do
 	has "${script}" 'build/vivado/bin/proggen/bitfile\.bash' "the script sources bitfile.bash"
+	has "${script}" '^readonly _prog_runner_binary="internal/tests/program_device/daemon"$' \
+		"a target with prog_daemon starts it"
 done
+has "${no_daemon}" '^readonly _prog_runner_binary=""$' \
+	"a target without prog_daemon starts no daemon"
 
 if [[ "${failures}" -gt 0 ]]; then
 	exit 1

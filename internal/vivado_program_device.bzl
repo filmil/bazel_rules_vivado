@@ -88,7 +88,11 @@ def _vivado_program_device(ctx):
         targets = ctx.attr.data,
     )
     args.add("--prog-runner-args={}".format(prog_runner_args))
-    args.add("--prog-runner-binary", ctx.files.prog_daemon[0].short_path)
+
+    # prog_daemon is optional (issue #158). Without one the generator's
+    # default, an empty path, makes the script skip starting a daemon.
+    if ctx.attr.prog_daemon:
+        args.add("--prog-runner-binary", ctx.files.prog_daemon[0].short_path)
 
     ctx.actions.run(
         inputs = [generator, gotopt2, script] + bitfile_files + daemon_outputs,
@@ -118,9 +122,10 @@ def _vivado_program_device(ctx):
         ctx.attr._proggen[DefaultInfo].default_runfiles,
         ctx.attr._data[DefaultInfo].default_runfiles,
         ctx.attr._gotopt2[DefaultInfo].default_runfiles,
-        ctx.attr.prog_daemon[DefaultInfo].default_runfiles,
         tools_runfiles,
     ]
+    if ctx.attr.prog_daemon:
+        default_runfiles.append(ctx.attr.prog_daemon[DefaultInfo].default_runfiles)
 
     runfiles = runfiles.merge_all(default_runfiles)
 
